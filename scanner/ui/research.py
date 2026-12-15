@@ -19,6 +19,7 @@ from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_D
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
 from ui import charts
+from ui.ai_panel import stock_ai_card
 
 
 def _run_research(ticker: str, mode: str) -> dict:
@@ -141,6 +142,7 @@ def _research_verdict_tab(r: dict):
                   f"{raw.get('daily_return_pct'):+.2f}%" if raw.get("daily_return_pct") is not None else None)
         st.metric("Classification", str(raw.get("investment_bucket", "N/A")).replace("_", " ").title())
         st.metric("Upcoming Earnings", f"{raw.get('days_to_earnings')} days" if raw.get("days_to_earnings") is not None else "Not available")
+    stock_ai_card(raw, scores, confidence, key=str(tkey))
     f1, f2 = st.columns([1, 1])
     with f1:
         charts.factor_radar({

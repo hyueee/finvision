@@ -19,6 +19,7 @@ from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_D
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
 from ui import charts
+from ui.ai_panel import market_ai_card
 
 
 def _analysis_hub_tab():
@@ -91,6 +92,17 @@ def _analysis_hub_tab():
             part = df[[name_col, score_col]].rename(columns={name_col: "ticker", score_col: "score"})
             part["scanner"] = label
             combined.append(part.dropna(subset=["score"]))
+    if combined:
+        _ai_facts = {
+            "market_focus": focus,
+            "top_ideas": pd.concat(combined, ignore_index=True).sort_values("score", ascending=False)
+                           .drop_duplicates("ticker").head(20).round(1).to_dict("records"),
+            "ideas_per_scanner": {label: len(df) for label, df, _, _, _ in latest},
+        }
+        if market_latest is not None and not market_latest.empty and "sector" in market_latest:
+            _ai_facts["avg_score_by_sector"] = (market_latest.groupby("sector")["total_score"].mean()
+                                                .round(1).sort_values(ascending=False).head(11).to_dict())
+        market_ai_card(_ai_facts)
     left, right = st.columns([3, 2])
     with left:
         if combined:
