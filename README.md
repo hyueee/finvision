@@ -70,6 +70,23 @@ python -m streamlit run scanner/app.py
 - Scans fetch tickers in parallel (8 at a time) and cache Yahoo responses for 2–60 minutes, so re-running a scan or switching tabs is near-instant. Each scan shows how many tickers succeeded and lists any that failed, with the reason.
 - Results are saved locally under `scanner/data/outputs/` for later viewing, whichever folder you launch from. If you have older results in a top-level `data/` folder, move its contents into `scanner/data/`.
 
+## 🎮 Paper Trading (fake money)
+
+A bot trades a $100,000 pretend account using the Swing scanner's signals. It buys high-scoring Breakout, Pullback, Trend Continuation and Momentum setups from market leaders (RS rank ≥ 50, RSI < 75, no earnings within 5 days, no HIGH Risk Radar flag). It risks 1% of equity per trade with a stop 2× ATR below entry, and exits on the stop, a 4× ATR target, a 2.5× ATR trailing stop, a falling score or after 20 days. Every setting is adjustable in the tab.
+
+- **Replay (instant result):** re-scores 20–200 stocks day by day over the last 20–250 sessions and shows the equity curve against SPY, every trade, win rate, drawdown and profit factor. 80 stocks × 60 days takes about a minute.
+- **Live account:** click **▶ Run today's step** after a Swing scan, or let `python scanner/daily_scan.py --paper` advance it every morning and include its P/L in the digest. Saved in `scanner/data/paper/account.json`.
+
+## Accessing from your phone
+
+Don't expose the app publicly without a password. Set `APP_PASSWORD` in `.env` first; the app then asks for it before showing anything.
+
+| Option | Cost | Good | Watch out |
+| --- | --- | --- | --- |
+| **Tailscale** (recommended to start) | Free | Private network: only your devices can reach it, nothing is public. Install Tailscale on the laptop and phone, then open `http://<laptop-name>:8501`. | The laptop must be on and awake. |
+| **Small VPS + Cloudflare Tunnel** | ~US$5/month | Always on, keeps the paper account and results, and cron runs the daily scan. Add Cloudflare Access for login. | You maintain the server. Yahoo sometimes rate-limits cloud IPs. |
+| **Streamlit Community Cloud** | Free | Easiest deploy from GitHub. Put `.env` values in the app's Secrets. | Files reset on every restart (paper account, saved scans, alerts), there's no scheduler, and Yahoo often blocks its shared IPs. |
+
 ## AI summaries (optional)
 
 Copy `.env.example` to `.env` in the project folder and set **one** key:
@@ -100,6 +117,7 @@ python scanner\daily_scan.py                          # swing scan + digest
 python scanner\daily_scan.py --scanners swing,longterm --top 15
 python scanner\daily_scan.py --alerts-only            # price alerts only (fast)
 python scanner\daily_scan.py --no-send                # print instead of sending
+python scanner\daily_scan.py --paper                  # also advance the paper-trading account
 ```
 
 **Windows Task Scheduler** (run once in PowerShell from the project folder; times are Malaysia time):
@@ -107,7 +125,7 @@ python scanner\daily_scan.py --no-send                # print instead of sending
 ```powershell
 $py = "$PWD\.venv\Scripts\python.exe"
 # Digest at 06:30 Tue-Sat, after each US close
-schtasks /Create /TN "FinVision daily" /SC WEEKLY /D TUE,WED,THU,FRI,SAT /ST 06:30 /TR "`"$py`" `"$PWD\scanner\daily_scan.py`" --scanners swing,longterm"
+schtasks /Create /TN "FinVision daily" /SC WEEKLY /D TUE,WED,THU,FRI,SAT /ST 06:30 /TR "`"$py`" `"$PWD\scanner\daily_scan.py`" --scanners swing,longterm --paper"
 # Price alerts every 30 min during US trading hours (21:30-04:30 MYT, Mon-Fri)
 schtasks /Create /TN "FinVision alerts" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 21:30 /RI 30 /DU 0007:00 /TR "`"$py`" `"$PWD\scanner\daily_scan.py`" --alerts-only"
 ```
@@ -161,6 +179,7 @@ scanner/
     shared/parallel.py  Parallel fetching, TTL cache, scan reports
     shared/notify.py    Telegram / Discord / email delivery
     shared/ai.py        Anthropic / Gemini summaries
+    paper/              Paper-trading engine, live account and replay
   tests/              Offline unit tests (no network needed)
   data/outputs/       Locally saved scan results (gitignored)
 ```

@@ -88,6 +88,25 @@ def run_one(name: str, tickers: list[str] | None, mode: str | None, top: int) ->
     return "\n".join(lines), True
 
 
+def paper_section() -> str:
+    from app.paper import engine, runner
+
+    try:
+        before = len((runner.load_account() or {}).get("log", []))
+        acct, msgs = runner.run_live_step()
+    except Exception as exc:
+        return f"Paper account: failed — {type(exc).__name__}: {exc}"
+    s = engine.stats(acct)
+    bench = f" · SPY {s['benchmark_return_pct']:+.1f}%" if s["benchmark_return_pct"] is not None else ""
+    lines = [f"🎮 Paper account ${s['equity']:,.0f} ({s['return_pct']:+.2f}%{bench}) · "
+             f"{s['open_positions']} open · {s['trades']} closed"
+             + (f" · win {s['win_rate_pct']:.0f}%" if s["win_rate_pct"] is not None else "")]
+    for e in acct.get("log", [])[before:][-10:]:
+        lines.append(f"  {'🟢' if e['action'] == 'BUY' else '🔴'} {e['symbol']}: {e['reason']}")
+    lines += [f"  {m}" for m in msgs if "stale" in m or "Could not" in m or "No saved" in m]
+    return "\n".join(lines)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--scanners", default="swing", help="comma list: swing,longterm,intraday (default: swing)")
@@ -96,6 +115,8 @@ def main(argv=None) -> int:
     parser.add_argument("--top", type=int, default=10, help="ideas per scanner in the digest (default 10)")
     parser.add_argument("--alerts-only", action="store_true", help="only check price alerts")
     parser.add_argument("--no-send", action="store_true", help="print the digest instead of sending it")
+    parser.add_argument("--paper", action="store_true",
+                        help="advance Claude's paper-trading account after the scans and add its P/L to the digest")
     args = parser.parse_args(argv)
 
     load_env()
@@ -113,6 +134,9 @@ def main(argv=None) -> int:
                 text, ok = f"{name.title()}: failed — {type(exc).__name__}: {exc}", False
             sections.append(text)
             any_ok |= ok
+
+    if args.paper and not args.alerts_only:
+        sections.append(paper_section())
 
     fired = check_price_alerts()
     if fired:

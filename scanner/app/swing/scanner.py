@@ -12,9 +12,13 @@ from app.swing.scoring import compute_scores
 from app.swing.strategy import classify_setup_bucket, get_strategy_mapping
 
 
-def scan_symbol(symbol: str, mode: str) -> dict | None:
+def scan_symbol(symbol: str, mode: str, daily_df: pd.DataFrame | None = None,
+                event: dict | None = None) -> dict | None:
+    """Score one symbol. Pass ``daily_df``/``event`` to score a historical slice
+    (used by the paper-trading replay) instead of fetching live data."""
     try:
-        daily_df = get_daily_history(symbol, period=DAILY_PERIOD)
+        if daily_df is None:
+            daily_df = get_daily_history(symbol, period=DAILY_PERIOD)
         if daily_df.empty or len(daily_df) < 20:
             return None
 
@@ -59,7 +63,8 @@ def scan_symbol(symbol: str, mode: str) -> dict | None:
         data["return_189d"] = _ret(189)
         data["return_252d"] = _ret(252)
 
-        event = get_event_info(symbol, soon_days=EARNINGS_SOON_DAYS)
+        if event is None:
+            event = get_event_info(symbol, soon_days=EARNINGS_SOON_DAYS)
         data.update(event)
 
         scores = compute_scores(data, mode)

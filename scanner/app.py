@@ -47,6 +47,7 @@ from ui.market_pulse import _market_pulse_tab
 from ui.market_scanner import _market_scanner_tab
 from ui.news import _latest_news_tab
 from ui.options import _options_workstation_tab
+from ui.paper import _paper_trading_tab
 from ui.portfolio import _portfolio_analyzer_tab
 from ui.predictive import _predictive_scanner_section
 from ui.quant_lab import _quant_lab_tab
@@ -58,7 +59,28 @@ from ui.today import _analysis_hub_tab
 from ui.valuation_lab import _valuation_lab_tab
 
 
+def _password_gate() -> bool:
+    """Optional login: set APP_PASSWORD in .env (or Streamlit secrets) before exposing the app online."""
+    import hmac
+    from app.shared.env import load_env
+
+    load_env()
+    expected = os.environ.get("APP_PASSWORD", "")
+    if not expected or st.session_state.get("_authed"):
+        return True
+    st.title("📊 FinVision")
+    pw = st.text_input("Password", type="password", key="_pw")
+    if pw:
+        if hmac.compare_digest(pw.encode(), expected.encode()):
+            st.session_state["_authed"] = True
+            st.rerun()
+        st.error("Wrong password.")
+    return False
+
+
 def main():
+    if not _password_gate():
+        return
     for key in ["_lt_run_trigger", "_sw_run_trigger", "_id_run_trigger",
                 "_rr_run_trigger", "_rr_result", "_rr_ticker", "_rr_mode",
                 "_coach_trigger", "_coach_result", "_coach_ticker",
@@ -106,6 +128,7 @@ def main():
         ("⚡ Intraday", lambda: _intraday_scanner_section(run_intraday)),
         ("💼 Long-Term", lambda: _longterm_scanner_section(run_longterm)),
         ("🎯 Options", _options_workstation_tab),
+        ("🎮 Paper Trading", _paper_trading_tab),
     ]
     if focus in ("US", "ALL"):
         pages += [("🇺🇸 US Scanner", lambda: _market_scanner_tab("US")),
