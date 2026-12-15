@@ -1,6 +1,6 @@
 # FinVision
 
-FinVision is a local financial-research dashboard for US and Bursa Malaysia equities. It is a **Python + Streamlit** application that retrieves market data through `yfinance` and provides intraday, swing, long-term, options, market, valuation, and research tools.
+FinVision is a local financial-research dashboard for US equities (Bursa Malaysia optional). It is a **Python + Streamlit** application that retrieves market data through `yfinance` and provides intraday, swing, long-term, options, market, valuation, and research tools, chart-first, with optional AI summaries and Telegram/Discord/email alerts.
 
 > Research and educational use only; it is not financial advice.
 
@@ -9,7 +9,7 @@ FinVision is a local financial-research dashboard for US and Bursa Malaysia equi
 - Python 3.10 or later (Python 3.11 is a good default)
 - An internet connection for live market data
 
-No API key is required for the scanner currently included in this repository.
+No API key is required for the scanners. AI summaries and alerts are optional and configured in `.env` (see below).
 
 ## Run locally (Windows PowerShell)
 
@@ -59,14 +59,68 @@ python -m streamlit run scanner/app.py
 
 ## Using the dashboard
 
-- Use the tabs at the top to choose a research workflow.
+- Start on **Today**: index snapshot, top ideas across every scanner, setup mix, sector map, risk radar and an optional AI market brief.
+- **Stock Analysis → Professional Research** shows score and data-confidence gauges, a factor radar, the 52-week range, and a price chart with support, resistance and the research entry zone, plus an optional AI summary.
+- **Settings → Market Focus** picks **US only** (default), **Bursa Malaysia only** or **both**. It sets every scanner's default universe and hides the Malaysia tabs when US is selected.
 - Use **Settings** to edit the watchlist; one ticker per line. Bursa Malaysia symbols use Yahoo's `.KL` suffix (for example, `1155.KL`).
 - Default/blank scanner scopes cover the full locally available universe. Entering custom tickers or using a custom watchlist intentionally narrows that scope.
 - In **Options → Opportunity Scanner**, select a candidate and click **Analyze**, or use the **Analyze** button in its research card, to route to the Single Stock Options Analyzer with the ticker prefilled.
 - **Latest News** aggregates recent US/Malaysia business headlines and optional watchlist or custom-ticker news. It stores headline metadata and short feed summaries only, deduplicates syndicated stories, links to the original publisher, and preserves each refresh in the point-in-time registry.
 - The **Today → Risk Radar** consolidates “Avoid for Now” warnings, daily risk changes, and safer same-sector comparisons from saved scanner results. It is a research caution tool, not a sell signal.
-- Most scans download live data, so broad scans can take several minutes and may be affected by Yahoo Finance availability or rate limits.
-- Results are saved locally under `scanner/data/outputs/` for later viewing.
+- Scans fetch tickers in parallel (8 at a time) and cache Yahoo responses for 2–60 minutes, so re-running a scan or switching tabs is near-instant. Each scan shows how many tickers succeeded and lists any that failed, with the reason.
+- Results are saved locally under `scanner/data/outputs/` for later viewing, whichever folder you launch from. If you have older results in a top-level `data/` folder, move its contents into `scanner/data/`.
+
+## AI summaries (optional)
+
+Copy `.env.example` to `.env` in the project folder and set **one** key:
+
+- `ANTHROPIC_API_KEY` (default model `claude-sonnet-5-5`), or
+- `GEMINI_API_KEY` (default model `gemini-3.8-flash`).
+
+Restart the app. **Stock Analysis** then shows a *Generate AI summary* button and **Today** an *AI market brief* button. The model only sees the numbers FinVision computed and is told not to give buy/sell instructions. Identical requests are cached for an hour.
+
+## Alerts (optional)
+
+Set any of these in `.env`, then use **Settings → Notifications → Send test message**:
+
+| Channel | Variables |
+| --- | --- |
+| Telegram | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (create a bot with @BotFather) |
+| Discord | `DISCORD_WEBHOOK_URL` |
+| Email | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `ALERT_EMAIL_TO` (Gmail: app password, `smtp.gmail.com`, 587) |
+
+Price alerts you add in **Settings** are checked by the scheduled job below. Each one fires at most once per day.
+
+## Scheduling the daily scan
+
+`scanner/daily_scan.py` runs scans without the dashboard, saves results, checks price alerts and sends a digest to every configured channel. The digest lists the top ideas, stars new entries and flags earnings within 5 days.
+
+```powershell
+python scanner\daily_scan.py                          # swing scan + digest
+python scanner\daily_scan.py --scanners swing,longterm --top 15
+python scanner\daily_scan.py --alerts-only            # price alerts only (fast)
+python scanner\daily_scan.py --no-send                # print instead of sending
+```
+
+**Windows Task Scheduler** (run once in PowerShell from the project folder; times are Malaysia time):
+
+```powershell
+$py = "$PWD\.venv\Scripts\python.exe"
+# Digest at 06:30 Tue-Sat, after each US close
+schtasks /Create /TN "FinVision daily" /SC WEEKLY /D TUE,WED,THU,FRI,SAT /ST 06:30 /TR "`"$py`" `"$PWD\scanner\daily_scan.py`" --scanners swing,longterm"
+# Price alerts every 30 min during US trading hours (21:30-04:30 MYT, Mon-Fri)
+schtasks /Create /TN "FinVision alerts" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 21:30 /RI 30 /DU 0007:00 /TR "`"$py`" `"$PWD\scanner\daily_scan.py`" --alerts-only"
+```
+
+**macOS / Linux (cron):** `30 6 * * 2-6 cd /path/to/finvision && .venv/bin/python scanner/daily_scan.py`
+
+## Tuning
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `FINVISION_WORKERS` | 8 | Parallel Yahoo requests. Lower it to 3–4 if many tickers fail (rate limiting). |
+| `FINVISION_CACHE_TTL` | per fetcher | Cache lifetime in seconds; `0` disables caching. |
+| `FINVISION_MARKET` | Settings choice | `US`, `MY` or `ALL` for one run (useful for the scheduled job). |
 
 ### Scoring integrity
 
@@ -80,7 +134,7 @@ python -m streamlit run scanner/app.py
 - A `CAPTURED_AS_OF` grade means FinVision can reproduce what it stored from that moment onward. Current Yahoo history is not licensed reconstructed point-in-time fundamentals, index membership, delisted securities, or option-chain history; institutional claims still require an appropriate vendor and independent review.
 - Pair scanning evaluates the complete selected universe and labels statistically interesting divergences as research candidates rather than trade signals.
 - ML training now uses the full selected universe, excludes bars without known forward outcomes, and evaluates on a forecast-horizon-purged chronological holdout. Its 0–100 output is an uncalibrated classifier score, not a probability.
-- Regression checks are available with `python -m unittest discover -s scanner/tests -v`.
+- Regression checks run offline (Yahoo is mocked): `python -m unittest discover -s scanner/tests -v`.
 
 ## Troubleshooting
 
@@ -90,17 +144,23 @@ python -m streamlit run scanner/app.py
 | PowerShell blocks activation | Run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`, then run the activation command again. This affects only the current terminal. |
 | `ModuleNotFoundError` | Confirm `(.venv)` appears at the start of the prompt, then rerun `python -m pip install -r scanner\requirements.txt`. |
 | Port 8501 is busy | Run `python -m streamlit run scanner\app.py --server.port 8502` and open the URL printed by Streamlit. |
-| A scan returns incomplete data | Retry later, reduce the watchlist, and verify your internet connection; live data comes from Yahoo Finance. |
+| A scan returns incomplete data | Expand **Tickers without results** under the scan. Many errors at once usually means Yahoo rate limiting: retry later or set `FINVISION_WORKERS=4` in `.env`. |
+| AI summary or alert not working | Check the keys in `.env`, restart the app, and use **Settings → Notifications → Send test message**; the error from the provider is shown. |
 
 ## Project layout
 
 ```text
+.env.example          Template for AI keys and alert channels (copy to .env)
 scanner/
-  app.py              Streamlit entry point
+  app.py              Streamlit entry point (page setup + tab list)
+  daily_scan.py       Headless scan + alert digest for scheduling
   requirements.txt    Python dependencies
   watchlist.txt       Optional user watchlist (one ticker per line)
-  app/                Scanner, analysis, and output modules
-  data/outputs/       Locally saved scan results
+  ui/                 One module per dashboard tab, plus charts.py and ai_panel.py
+  app/                Scanner, analysis, scoring, data and output modules
+    shared/parallel.py  Parallel fetching, TTL cache, scan reports
+    shared/notify.py    Telegram / Discord / email delivery
+    shared/ai.py        Anthropic / Gemini summaries
+  tests/              Offline unit tests (no network needed)
+  data/outputs/       Locally saved scan results (gitignored)
 ```
-
-The top-level `package-lock.json` does not currently contain an installable Node/Next.js application. Use the Streamlit commands above to run the project.
