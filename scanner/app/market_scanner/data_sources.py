@@ -314,7 +314,7 @@ def batch_fetch(
 
     fetched, report = parallel_map(
         _one, need_fetch,
-        (lambda done, _n, label: progress_cb(offset + done, total, label)) if progress_cb else None,
+        (lambda i, _n, label: progress_cb(offset + i + 1, total, label)) if progress_cb else None,
     )
     for t, err in report.failed.items():
         log.warning(f"[{t}] skipped: {err}")

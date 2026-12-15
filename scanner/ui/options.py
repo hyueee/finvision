@@ -18,7 +18,7 @@ from app.longterm.config import MODES as LONGTERM_MODES, DEFAULT_MODE as LONGTER
 from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_DEFAULT
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
-from ui.common import _bucket_color
+from ui.common import _bucket_color, show_scan_report
 
 
 def _options_overview_tab(df: pd.DataFrame):
@@ -340,6 +340,7 @@ def _options_scanner_tool():
 
         try:
             result_df = scan_universe(tickers, progress_cb=_cb)
+            show_scan_report(result_df if hasattr(result_df, "attrs") else None, "Options scan")
             pb.progress(100, text="Done.")
             stat.empty()
             if not result_df.empty:

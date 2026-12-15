@@ -18,7 +18,7 @@ from app.longterm.config import MODES as LONGTERM_MODES, DEFAULT_MODE as LONGTER
 from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_DEFAULT
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
-from ui.common import load_watchlist
+from ui.common import load_watchlist, show_scan_report
 
 
 def _confluence_scanner_tab():
@@ -123,6 +123,7 @@ def _confluence_scanner_tab():
                 status.text(sym)
 
             raw_df = batch_fetch(tickers, market=mkt_code, progress_cb=_cb, use_cache=True)
+            show_scan_report(raw_df if hasattr(raw_df, "attrs") else None, "Confluence data fetch")
 
             if raw_df.empty:
                 st.error("No data returned.")

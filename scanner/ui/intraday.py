@@ -18,7 +18,7 @@ from app.longterm.config import MODES as LONGTERM_MODES, DEFAULT_MODE as LONGTER
 from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_DEFAULT
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
-from ui.common import get_scan_list
+from ui.common import get_scan_list, show_scan_report
 
 
 _INTRADAY_BUCKET_COLOR = {
@@ -321,6 +321,7 @@ def _id_run_section(run_fn, mode: str, scan_list: list, scan_source: str) -> pd.
 
         progress_bar.progress(100, text="Done.")
         status.empty()
+        show_scan_report(df, "Intraday scan")
 
         if not df.empty:
             save_intraday_outputs(df, mode)

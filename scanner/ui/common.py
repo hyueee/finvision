@@ -318,3 +318,31 @@ def _df_to_excel_bytes(sheets: dict) -> bytes | None:
         return None
     except Exception:
         return None
+
+
+def show_scan_report(df, label: str = "Scan"):
+    """One-line summary of a scan, plus which tickers had no data or failed and why."""
+    from app.shared.parallel import get_report
+
+    rep = get_report(df) if df is not None else None
+    if not rep:
+        return
+    ok, empty, failed = len(rep.get("ok", [])), rep.get("empty", []), rep.get("failed", {})
+    total = ok + len(empty) + len(failed)
+    if total == 0:
+        return
+    msg = f"{label}: {ok}/{total} tickers scanned in {rep.get('seconds', 0):.0f}s"
+    if empty or failed:
+        msg += f" · {len(empty)} no data · {len(failed)} errors"
+    if failed and len(failed) >= max(5, 0.3 * total):
+        st.warning(msg + " — Yahoo Finance may be rate-limiting or unreachable. "
+                   "Retry in a few minutes, or lower FINVISION_WORKERS in .env.")
+    else:
+        st.caption(msg)
+    if empty or failed:
+        with st.expander("Tickers without results", expanded=False):
+            if failed:
+                st.dataframe(pd.DataFrame({"ticker": list(failed), "error": list(failed.values())}),
+                             use_container_width=True, hide_index=True)
+            if empty:
+                st.caption("No usable data (too little history, delisted, or filtered out): " + ", ".join(sorted(empty)))

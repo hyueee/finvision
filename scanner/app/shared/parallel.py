@@ -55,8 +55,9 @@ def parallel_map(
     """Run ``fn(item)`` concurrently and return results in input order.
 
     * Exceptions are caught per item and recorded in the report, never raised.
-    * ``progress_cb(done, total, label)`` is called from the calling thread,
-      so it is safe to update Streamlit widgets from it.
+    * ``progress_cb(i, total, label)`` is called from the calling thread as
+      each item finishes (so it is safe to update Streamlit widgets). ``i`` is
+      0-based like the original serial loops, so ``i + 1`` items are done.
     * Items whose result is None (or ``is_empty(result)``) are dropped from the
       returned list and recorded as ``empty``.
     """
@@ -86,7 +87,7 @@ def parallel_map(
                 report.failed[label] = f"{type(exc).__name__}: {exc}"[:200]
             if progress_cb:
                 try:
-                    progress_cb(done, total, label)
+                    progress_cb(done - 1, total, label)
                 except Exception:
                     pass
 

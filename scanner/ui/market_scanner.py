@@ -18,6 +18,7 @@ from app.longterm.config import MODES as LONGTERM_MODES, DEFAULT_MODE as LONGTER
 from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_DEFAULT
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
+from ui.common import show_scan_report
 
 
 def _market_scanner_tab(market: str = "US"):
@@ -97,6 +98,7 @@ def _market_scanner_tab(market: str = "US"):
                 status.text(f"Processing: {sym}")
 
             raw_df = batch_fetch(tickers, market=market, progress_cb=_cb, use_cache=True)
+            show_scan_report(raw_df if hasattr(raw_df, "attrs") else None, "Market scan")
 
             if raw_df.empty:
                 st.error("No data returned. Check your internet connection or ticker universe.")

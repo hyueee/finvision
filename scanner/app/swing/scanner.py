@@ -78,7 +78,7 @@ def scan_symbol(symbol: str, mode: str) -> dict | None:
         return data
     except Exception as e:
         print(f"  [WARN swing] {symbol}: {e}")
-        return None
+        raise  # recorded with its reason in the scan report
 
 
 def run_scan(watchlist: list, mode: str, progress_cb=None) -> pd.DataFrame:

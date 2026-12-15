@@ -42,7 +42,7 @@ class ParallelMapTests(unittest.TestCase):
         self.assertEqual(out, [0, 10, 20, 40, 60, 70])
         self.assertEqual(rep.empty, ["5"])
         self.assertIn("3", rep.failed)
-        self.assertEqual(sorted(seen), list(range(1, 9)))
+        self.assertEqual(sorted(seen), list(range(0, 8)))
 
     def test_empty_input(self):
         out, rep = parallel_map(lambda x: x, [])
@@ -113,8 +113,8 @@ class SwingScanTests(unittest.TestCase):
         rep = get_report(df)
         self.assertIsNotNone(rep)
         self.assertEqual(len(df), len(TICKERS) - 2)
-        # scan_symbol swallows its own exceptions, so both show up as "empty"
-        self.assertEqual(sorted(rep["empty"]), ["T01", "T02"])
+        self.assertEqual(rep["empty"], ["T01"])           # no data
+        self.assertIn("simulated Yahoo failure", rep["failed"]["T02"])  # error with reason
 
 
 if __name__ == "__main__":
