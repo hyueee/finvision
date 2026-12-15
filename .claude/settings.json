@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c ' *)",
+      "Bash(python -m py_compile scanner/app/research/config.py)",
+      "Bash(python -m py_compile scanner/app/research/models.py)",
+      "Bash(python -m py_compile scanner/app/research/utils.py)",
+      "Bash(python -m py_compile scanner/app/research/data_sources.py)",
+      "Bash(python -m py_compile scanner/app/research/market.py)",
+      "Bash(python -c \"import ast; tree = ast.parse\\(open\\('app.py',encoding='utf-8'\\).read\\(\\)\\); fns = [n.name for n in ast.walk\\(tree\\) if isinstance\\(n, ast.FunctionDef\\)]; print\\('\\\\n'.join\\(fns\\)\\)\")"
+    ]
+  }
+}
