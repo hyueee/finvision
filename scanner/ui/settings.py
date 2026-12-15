@@ -129,6 +129,35 @@ def _watchlist_settings_tab():
     else:
         st.caption("No alerts set yet.")
 
+    # ── Notifications ─────────────────────────────────────────────────────────
+    st.divider()
+    st.subheader("📣 Notifications")
+    from app.shared.notify import configured_channels, notify
+    from app.shared.price_alerts import check_price_alerts, format_fired
+    channels = configured_channels()
+    n1, n2, n3 = st.columns(3)
+    for col, (name, label) in zip((n1, n2, n3), (("telegram", "Telegram"), ("discord", "Discord"), ("email", "Email"))):
+        col.metric(label, "✅ configured" if channels[name] else "— not set")
+    if not any(channels.values()):
+        st.info("Add Telegram, Discord or SMTP details to a `.env` file in the project folder "
+                "(copy `.env.example`), then restart the app. See README → Alerts.")
+    b1, b2 = st.columns(2)
+    if b1.button("📨 Send test message", key="notify_test", disabled=not any(channels.values())):
+        results = notify("✅ FinVision test message — alerts are working.", subject="FinVision test")
+        for ch, (ok, detail) in results.items():
+            (st.success if ok else st.error)(f"{ch}: {detail}")
+    if b2.button("🔔 Check price alerts now", key="alerts_check_now"):
+        with st.spinner("Checking latest prices..."):
+            fired = check_price_alerts()
+        if fired:
+            st.warning(format_fired(fired))
+            if any(channels.values()):
+                notify("Price alerts\n" + format_fired(fired), subject="FinVision price alert")
+        else:
+            st.success("No price alerts triggered.")
+    st.caption("For automatic alerts, schedule `python scanner/daily_scan.py` (daily digest) or "
+               "`python scanner/daily_scan.py --alerts-only` (every 30 min). See README → Scheduling.")
+
     # ── Watchlist Groups ──────────────────────────────────────────────────────
     st.divider()
     st.subheader("📂 Watchlist Groups")

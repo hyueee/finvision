@@ -12,6 +12,7 @@ scanner/data/
 # Secrets / local settings
 .env
 .env.*
+!.env.example
 .claude/settings.local.json
 
 # OS / editor
@@ -20,3 +21,4 @@ Thumbs.db
 .vscode/
 .idea/
 scanner/settings.json
+scanner/alerts.json
