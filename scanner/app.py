@@ -8,7 +8,12 @@ import os
 import sys
 from datetime import datetime
 
-sys.path.insert(0, os.path.dirname(__file__))
+SCANNER_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, SCANNER_DIR)
+# Outputs, caches and the validation registry use paths relative to the
+# working directory ("data/..."). Pin it so results always land in scanner/data
+# whether Streamlit is launched from the repo root or from scanner/.
+os.chdir(SCANNER_DIR)
 
 from app.shared.outputs import save_scanner_outputs, load_latest
 from app.shared.universe import get_universe, get_universe_breakdown
@@ -82,42 +87,46 @@ def main():
 
     _build_sidebar()
 
-    st.title("📊 FinVision Pro — Institutional Research Platform")
+    from app.shared.prefs import market_focus
+    focus = market_focus()
+    st.title("📊 FinVision")
     st.caption(
-        "Intraday · Swing · Long-Term · Options · Market Scanner · Valuation Lab · Bursa Pro | "
-        "US & Bursa Malaysia | Research use only — not financial advice"
+        {"US": "US equities", "MY": "Bursa Malaysia", "ALL": "US & Bursa Malaysia"}[focus]
+        + " · research use only — not financial advice · change market focus in ⚙️ Settings"
     )
 
     from app.intraday.scanner import run_scan as run_intraday
     from app.swing.scanner import run_scan as run_swing
     from app.longterm.scanner import run_scan as run_longterm
 
-    tabs = st.tabs([
-        "🧭 Today", "⚡ Intraday", "📈 Swing", "💼 Long-Term", "🎯 Options",
-        "🇺🇸 US Scanner", "🇲🇾 MY Scanner", "🇲🇾 Bursa Pro",
-        "📊 US Market Depth", "📅 Earnings", "📰 Latest News", "💼 Portfolio",
-        "🔬 Stock Analysis", "💰 Valuation Lab",
-        "🏆 Confluence", "🔮 Predictive", "🧮 Quant Lab", "⚙️ Settings",
-    ])
-
-    with tabs[0]:  _analysis_hub_tab()
-    with tabs[1]:  _intraday_scanner_section(run_intraday)
-    with tabs[2]:  _swing_scanner_section(run_swing)
-    with tabs[3]:  _longterm_scanner_section(run_longterm)
-    with tabs[4]:  _options_workstation_tab()
-    with tabs[5]:  _market_scanner_tab("US")
-    with tabs[6]:  _market_scanner_tab("MY")
-    with tabs[7]:  _bursa_pro_tab()
-    with tabs[8]:  _market_pulse_tab()
-    with tabs[9]:  _earnings_calendar_tab()
-    with tabs[10]: _latest_news_tab()
-    with tabs[11]: _portfolio_analyzer_tab()
-    with tabs[12]: _stock_analysis_tab()
-    with tabs[13]: _valuation_lab_tab()
-    with tabs[14]: _confluence_scanner_tab()
-    with tabs[15]: _predictive_scanner_section()
-    with tabs[16]: _quant_lab_tab()
-    with tabs[17]: _watchlist_settings_tab()
+    pages = [
+        ("🧭 Today", _analysis_hub_tab),
+        ("🔬 Stock Analysis", _stock_analysis_tab),
+        ("📈 Swing", lambda: _swing_scanner_section(run_swing)),
+        ("⚡ Intraday", lambda: _intraday_scanner_section(run_intraday)),
+        ("💼 Long-Term", lambda: _longterm_scanner_section(run_longterm)),
+        ("🎯 Options", _options_workstation_tab),
+    ]
+    if focus in ("US", "ALL"):
+        pages += [("🇺🇸 US Scanner", lambda: _market_scanner_tab("US")),
+                  ("📊 US Market Depth", _market_pulse_tab)]
+    if focus in ("MY", "ALL"):
+        pages += [("🇲🇾 MY Scanner", lambda: _market_scanner_tab("MY")),
+                  ("🇲🇾 Bursa Pro", _bursa_pro_tab)]
+    pages += [
+        ("📅 Earnings", _earnings_calendar_tab),
+        ("📰 News", _latest_news_tab),
+        ("💼 Portfolio", _portfolio_analyzer_tab),
+        ("💰 Valuation Lab", _valuation_lab_tab),
+        ("🏆 Confluence", _confluence_scanner_tab),
+        ("🔮 Predictive", _predictive_scanner_section),
+        ("🧮 Quant Lab", _quant_lab_tab),
+        ("⚙️ Settings", _watchlist_settings_tab),
+    ]
+    tabs = st.tabs([label for label, _ in pages])
+    for tab, (_, render) in zip(tabs, pages):
+        with tab:
+            render()
 
 
 if __name__ == "__main__":

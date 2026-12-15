@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from app.shared.data_sources import get_ticker_info
 from app.shared.events import get_event_info
 from app.shared.utils import safe_float
-from app.shared.parallel import ttl_cache
+from app.shared.parallel import parallel_map, ttl_cache
 
 try:
     import yfinance as yf
@@ -72,12 +72,11 @@ def get_upcoming_earnings(symbols: list, days_ahead: int = 35) -> pd.DataFrame:
     """
     Return upcoming earnings for a list of symbols within next N days.
     """
-    rows = []
-    for sym in symbols:
+    def _one(sym):
         try:
             event = get_event_info(sym, soon_days=days_ahead)
             if not event.get("has_upcoming_earnings"):
-                continue
+                return None
 
             surprise_history = get_earnings_surprise_history(sym, quarters=4)
             beats = sum(1 for s in surprise_history if s.get("beat") is True)
@@ -94,7 +93,7 @@ def get_upcoming_earnings(symbols: list, days_ahead: int = 35) -> pd.DataFrame:
 
             # Is the average surprise notable for this sector?
             notable = avg_surprise is not None and avg_surprise > sp.eps_notable_pct
-            rows.append({
+            return {
                 "symbol":              sym,
                 "sector":              sp.label,
                 "earnings_date":       event.get("earnings_date", "Unknown"),
@@ -108,9 +107,11 @@ def get_upcoming_earnings(symbols: list, days_ahead: int = 35) -> pd.DataFrame:
                 "misses_last_4":       misses,
                 "history":             surprise_history,
                 "event_tag":           event.get("event_tag", ""),
-            })
+            }
         except Exception:
-            pass
+            return None
+
+    rows, _report = parallel_map(_one, symbols)
 
     if not rows:
         return pd.DataFrame()

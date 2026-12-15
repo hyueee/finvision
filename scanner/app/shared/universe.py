@@ -436,8 +436,11 @@ def fill_my_sector(ticker: str, data: dict) -> dict:
     return data
 
 
-def get_universe(scanner_type: str) -> list:
-    return list(_UNIVERSE_MAP.get(scanner_type, _SWING))
+def get_universe(scanner_type: str, market: str | None = None) -> list:
+    """Default scan universe, filtered to the user's market focus (US by default)."""
+    from app.shared.prefs import in_focus, market_focus
+    focus = (market or market_focus()).upper()
+    return [s for s in _UNIVERSE_MAP.get(scanner_type, _SWING) if in_focus(s, focus)]
 
 
 def get_us_all_universe() -> list:
@@ -447,7 +450,7 @@ def get_us_all_universe() -> list:
 
 def get_universe_breakdown(scanner_type: str) -> dict:
     """Return count by market for display purposes."""
-    symbols = get_universe(scanner_type)
+    symbols = get_universe(scanner_type, market="ALL")
     my = [s for s in symbols if s.endswith(".KL")]
     us = [s for s in symbols if not s.endswith(".KL")]
     return {"US": len(us), "MY (Bursa)": len(my), "Total": len(symbols)}

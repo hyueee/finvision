@@ -18,6 +18,7 @@ from app.longterm.config import MODES as LONGTERM_MODES, DEFAULT_MODE as LONGTER
 from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_DEFAULT
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
+from ui import charts
 
 
 def _run_research(ticker: str, mode: str) -> dict:
@@ -125,14 +126,31 @@ def _research_verdict_tab(r: dict):
 
     st.subheader("Explainable Stock Verdict")
     st.caption("A research summary for US and Bursa Malaysia tickers. It is an analytical framework, not financial advice or a guarantee of return.")
-    v1, v2, v3, v4 = st.columns(4)
-    v1.metric("Research Score", f"{scores.total_score:.0f}/100")
-    v2.metric("Classification", raw.get("investment_bucket", "N/A"))
-    v3.metric("Current Price", f"{symbol}{price:.2f}" if price else "N/A")
-    v4.metric("Upcoming Earnings", f"{raw.get('days_to_earnings')} days" if raw.get("days_to_earnings") is not None else "Not available")
-
     confidence = analysis.get("data_confidence", {})
     regime = analysis.get("market_regime", {})
+    tkey = raw.get("ticker", "stock")
+
+    # ── Visual snapshot ──────────────────────────────────────────────────
+    g1, g2, g3 = st.columns([1, 1, 1.4])
+    with g1:
+        charts.gauge(scores.total_score, "Research score", key=f"rv_gauge_{tkey}")
+    with g2:
+        charts.gauge(confidence.get("score"), "Data confidence", key=f"rv_conf_{tkey}", bands=(50, 75))
+    with g3:
+        st.metric("Current Price", f"{symbol}{price:,.2f}" if price else "N/A",
+                  f"{raw.get('daily_return_pct'):+.2f}%" if raw.get("daily_return_pct") is not None else None)
+        st.metric("Classification", str(raw.get("investment_bucket", "N/A")).replace("_", " ").title())
+        st.metric("Upcoming Earnings", f"{raw.get('days_to_earnings')} days" if raw.get("days_to_earnings") is not None else "Not available")
+    f1, f2 = st.columns([1, 1])
+    with f1:
+        charts.factor_radar({
+            "quality": scores.quality_score, "growth": scores.growth_score,
+            "valuation": scores.valuation_score, "balance_sheet": scores.balance_sheet_score,
+            "profitability": scores.profitability_score, "event": scores.event_score,
+        }, key=f"rv_radar_{tkey}", title="Score breakdown (0-100)")
+    with f2:
+        charts.range_bar(raw.get("fifty_two_week_low"), raw.get("fifty_two_week_high"), price, key=f"rv_range_{tkey}")
+        charts.timeframe_bars(raw.get("timeframes", []), key=f"rv_tf_{tkey}")
     c1, c2 = st.columns(2)
     c1.info(f"**Data confidence: {confidence.get('label', 'Unknown')} ({confidence.get('score', 0)}/100).** This rates input completeness, not investment quality.")
     c2.info(f"**Current regime: {regime.get('label', 'Mixed')}.** {regime.get('guidance', '')}")
@@ -156,7 +174,8 @@ def _research_verdict_tab(r: dict):
     st.markdown("### Multi-timeframe trend check")
     timeframe_rows = raw.get("timeframes", [])
     if timeframe_rows:
-        st.dataframe(pd.DataFrame(timeframe_rows), use_container_width=True, hide_index=True)
+        with st.expander("Timeframe table", expanded=False):
+            st.dataframe(pd.DataFrame(timeframe_rows), use_container_width=True, hide_index=True)
         reads = [row.get("Read") for row in timeframe_rows]
         if all(read == "Above trend" for read in reads):
             st.success("**Plain English:** short-, medium-, and longer-term price direction are aligned upward. This is supportive, but a strong trend can still be expensive if price is extended.")
@@ -180,6 +199,10 @@ def _research_verdict_tab(r: dict):
         lower = support if extended else max(0.01, price - atr * .5)
         upper = price if extended else min(resistance, price + atr * .25)
         st.markdown("### Price context")
+        charts.price_levels_chart(
+            r.get("hist"), key=f"rv_levels_{tkey}", zone=(lower, upper),
+            levels={"support": (support, charts.GREEN), "resistance": (resistance, charts.RED)},
+        )
         p1, p2, p3 = st.columns(3)
         p1.metric("Research entry zone", f"{symbol}{lower:.2f}–{symbol}{upper:.2f}")
         p2.metric("Technical support", f"{symbol}{support:.2f}")

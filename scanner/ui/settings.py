@@ -25,6 +25,20 @@ def _watchlist_settings_tab():
     st.header("⚙️ Settings & Complete Guide")
     st.caption("Configure your watchlist · understand every signal · learn how to use each scanner")
 
+    # ── Market focus ──────────────────────────────────────────────────────────
+    from app.shared.prefs import MARKETS, market_focus, save_prefs
+    st.subheader("🌐 Market Focus")
+    current = market_focus()
+    labels = {"US": "🇺🇸 US only", "MY": "🇲🇾 Bursa Malaysia only", "ALL": "🌏 US + Malaysia"}
+    choice = st.radio("Default universe and tabs", MARKETS, index=MARKETS.index(current),
+                      format_func=labels.get, horizontal=True, key="pref_market_focus")
+    if choice != current:
+        save_prefs(market_focus=choice)
+        st.success(f"Market focus set to {labels[choice]}. Reloading…")
+        st.rerun()
+    st.caption("Sets the default scan universe for every scanner and hides the Malaysia-only tabs when US is selected. "
+               "A custom watchlist below still overrides the universe.")
+
     # ── Watchlist Management ──────────────────────────────────────────────────
     st.subheader("📋 Your Watchlist")
     wl = load_watchlist()

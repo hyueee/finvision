@@ -18,13 +18,101 @@ from app.longterm.config import MODES as LONGTERM_MODES, DEFAULT_MODE as LONGTER
 from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_DEFAULT
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
+from ui import charts
 
 
 def _analysis_hub_tab():
-    """One place to interpret the latest analysis across FinVision tools."""
-    st.subheader("Today's Analysis Hub")
-    st.caption("Start here to understand what the latest scans mean, then open the relevant tool for the full explanation.")
-    st.warning("**Data quality:** prices and option chains come from Yahoo Finance. Stock data may be delayed; option quotes can reflect the prior session. Always verify price, liquidity, corporate actions, and earnings timing with your broker before acting.")
+    """Visual start page: market snapshot, best ideas, sector map and risk radar."""
+    from app.shared.prefs import in_focus, market_focus
+
+    focus = market_focus()
+    st.subheader("Today")
+    st.caption(
+        f"Market focus: **{focus}** · Yahoo Finance data, may be delayed · "
+        "research use only, verify with your broker before acting."
+    )
+    if focus in ("US", "ALL"):
+        charts.market_strip(key="today_strip")
+
+    latest = []
+    for label, loader, score_col, fields, bucket_col in [
+        ("Intraday", load_intraday_latest, "total_score", ["symbol", "total_score", "setup_bucket", "current_price"], "setup_bucket"),
+        ("Swing", load_swing_latest, "total_score", ["symbol", "total_score", "setup_bucket", "current_price"], "setup_bucket"),
+        ("Long-Term", load_longterm_latest, "total_score", ["symbol", "total_score", "investment_bucket", "current_price"], "investment_bucket"),
+        ("Options", load_options_latest, "total_score", ["underlying", "total_score", "strategy_hint", "bid", "ask"], "strategy_hint"),
+    ]:
+        try:
+            df = loader()
+            if df is not None and not df.empty:
+                latest.append((label, _focus_filter(df, in_focus), score_col, fields, bucket_col))
+        except Exception:
+            pass
+    try:
+        from app.options_workstation.outputs import load_latest_scanner
+        ws_df = load_latest_scanner()
+        if ws_df is not None and not ws_df.empty:
+            latest.append(("Options Workstation", _focus_filter(ws_df, in_focus), "total_options_score",
+                           ["ticker", "total_options_score", "top_strategy_1", "top_setup_1_action", "top_setup_1_score"],
+                           "category"))
+    except Exception:
+        pass
+    latest = [item for item in latest if not item[1].empty]
+
+    risk_sources = {
+        label: df for label, df, _, _, _ in latest
+        if label in ("Intraday", "Swing", "Long-Term", "Options Workstation")
+    }
+    market_latest = None
+    try:
+        from app.market_scanner.outputs import load_latest_scan
+        market_latest = load_latest_scan().get("full_scan")
+        if market_latest is not None and not market_latest.empty:
+            market_latest = _focus_filter(market_latest, in_focus)
+            if not market_latest.empty:
+                risk_sources["Market"] = market_latest
+    except Exception:
+        market_latest = None
+
+    metrics = {label: df for label, df, _, _, _ in latest}
+    cols = st.columns(5)
+    for column, label in zip(cols, ["Intraday", "Swing", "Long-Term", "Options", "Options Workstation"]):
+        short = "Opt. Workstation" if label == "Options Workstation" else label
+        column.metric(short, len(metrics[label]) if label in metrics else "—",
+                      help=None if label in metrics else "No saved scan for this market focus yet")
+    if not latest and market_latest is None:
+        st.info("No saved scan results yet. Run an Intraday, Swing, Long-Term, or Options scan to populate this page.")
+        return
+
+    # Best ideas across every scanner, one chart
+    combined = []
+    for label, df, score_col, fields, bucket_col in latest:
+        name_col = next((c for c in ("symbol", "ticker", "underlying") if c in df.columns), None)
+        if name_col and score_col in df.columns:
+            part = df[[name_col, score_col]].rename(columns={name_col: "ticker", score_col: "score"})
+            part["scanner"] = label
+            combined.append(part.dropna(subset=["score"]))
+    left, right = st.columns([3, 2])
+    with left:
+        if combined:
+            allc = pd.concat(combined, ignore_index=True)
+            allc["label"] = allc["ticker"].astype(str) + " · " + allc["scanner"]
+            charts.top_ideas_bar(allc, "label", "score", "scanner", key="today_top_ideas",
+                                 color_map=charts.SCANNER_COLORS, title="Top 15 ideas across scanners")
+    with right:
+        charts.setup_sunburst({label: (df, b) for label, df, _, _, b in latest}, key="today_mix",
+                              title="Setup mix by scanner")
+
+    if market_latest is not None and not market_latest.empty:
+        charts.sector_treemap(market_latest, key="today_sector_map",
+                              title="Market scan by sector — size = stocks, colour = avg score")
+
+    with st.expander("Top 5 per scanner (tables)", expanded=False):
+        for label, df, score_col, fields, _ in latest:
+            st.markdown(f"**{label}**")
+            available = [field for field in fields if field in df.columns]
+            view = df.sort_values(score_col, ascending=False)[available].head(5) if score_col in df.columns else df[available].head(5)
+            st.dataframe(view, use_container_width=True, hide_index=True)
+        st.caption("Open Options → Opportunity Scanner for contract direction, net debit/credit range, and payoff analysis.")
 
     with st.expander("How to read FinVision scores", expanded=False):
         st.markdown(
@@ -34,60 +122,19 @@ def _analysis_hub_tab():
             "- A high score is not a prediction. Check the thesis, risk, event calendar, and price range before making any decision."
         )
 
-    latest = []
-    for label, loader, score_col, fields in [
-        ("Intraday", load_intraday_latest, "total_score", ["symbol", "total_score", "setup_bucket", "current_price"]),
-        ("Swing", load_swing_latest, "total_score", ["symbol", "total_score", "setup_bucket", "current_price"]),
-        ("Long-Term", load_longterm_latest, "total_score", ["symbol", "total_score", "investment_bucket", "current_price"]),
-        ("Options", load_options_latest, "total_score", ["underlying", "total_score", "strategy_hint", "bid", "ask"]),
-    ]:
-        try:
-            df = loader()
-            if df is not None and not df.empty:
-                latest.append((label, df, score_col, fields))
-        except Exception:
-            pass
-    try:
-        from app.options_workstation.outputs import load_latest_scanner
-        ws_df = load_latest_scanner()
-        if ws_df is not None and not ws_df.empty:
-            latest.append(("Options Workstation", ws_df, "total_options_score", ["ticker", "total_options_score", "top_strategy_1", "top_setup_1_action", "top_setup_1_score"]))
-    except Exception:
-        pass
-
-    risk_sources = {
-        label: df for label, df, _, _ in latest
-        if label in ("Intraday", "Swing", "Long-Term", "Options Workstation")
-    }
-    try:
-        from app.market_scanner.outputs import load_latest_scan
-        market_latest = load_latest_scan().get("full_scan")
-        if market_latest is not None and not market_latest.empty:
-            risk_sources["Market"] = market_latest
-    except Exception:
-        pass
-
-    metrics = {label: df for label, df, _, _ in latest}
-    c1, c2, c3, c4 = st.columns(4)
-    for column, label in zip([c1, c2, c3, c4], ["Intraday", "Swing", "Long-Term", "Options"]):
-        column.metric(label, f"{len(metrics[label])} latest ideas" if label in metrics else "No saved scan")
-    if not latest:
-        st.info("No saved scan results yet. Run an Intraday, Swing, Long-Term, or Options scan to populate this hub.")
-        return
-    for label, df, score_col, fields in latest:
-        st.divider()
-        st.markdown(f"### {label}")
-        available = [field for field in fields if field in df.columns]
-        view = df.sort_values(score_col, ascending=False)[available].head(5) if score_col in df.columns else df[available].head(5)
-        st.dataframe(view, use_container_width=True, hide_index=True)
-        if label == "Options Workstation":
-            st.caption("Open Options → Opportunity Scanner for contract direction, net debit/credit range, and payoff analysis.")
-
-    diagnostic_sources = {label: (df, score_col) for label, df, score_col, _ in latest}
+    _risk_radar_panel(risk_sources)
+    diagnostic_sources = {label: (df, score_col) for label, df, score_col, _, _ in latest}
     if "Market" in risk_sources:
         diagnostic_sources["Market"] = (risk_sources["Market"], "total_score")
     _score_diagnostics_panel(diagnostic_sources)
-    _risk_radar_panel(risk_sources)
+
+
+def _focus_filter(df: pd.DataFrame, in_focus) -> pd.DataFrame:
+    """Keep only rows whose ticker matches the current market focus."""
+    col = next((c for c in ("symbol", "ticker", "underlying") if c in df.columns), None)
+    if col is None:
+        return df
+    return df[df[col].astype(str).map(in_focus)].reset_index(drop=True)
 
 
 def _score_diagnostics_panel(sources: dict):
@@ -95,7 +142,7 @@ def _score_diagnostics_panel(sources: dict):
     from app.shared.score_diagnostics import analyze_score_distribution
 
     st.divider()
-    st.markdown("## 🧪 Score Quality Diagnostics")
+    st.markdown("### 🧪 Score Quality Diagnostics")
     st.caption(
         "Audits score dispersion, missingness, resolution, saturation, and highly correlated components. "
         "This checks scoring behavior; it does not establish predictive performance."
@@ -117,7 +164,9 @@ def _score_diagnostics_panel(sources: dict):
         "scanner", "rows", "mean", "std_dev", "p10", "median", "p90",
         "spread_p90_p10", "missing_pct", "unique_pct", "diagnostic_flags",
     ]
-    st.dataframe(summary_df[show_columns], use_container_width=True, hide_index=True)
+    charts.score_boxes({k: v for k, v in sources.items() if k in reports}, key="score_diag_boxes")
+    with st.expander("Diagnostics table", expanded=False):
+        st.dataframe(summary_df[show_columns], use_container_width=True, hide_index=True)
 
     selected = st.selectbox("Inspect scanner components", list(reports), key="score_diag_scanner")
     report = reports[selected]
@@ -142,7 +191,7 @@ def _risk_radar_panel(sources: dict):
     )
 
     st.divider()
-    st.markdown("## 🛡️ Risk Radar — Avoid for Now")
+    st.markdown("### 🛡️ Risk Radar — Avoid for Now")
     st.caption(
         "Aggregates concrete caution evidence from the latest saved scans. "
         "This is a temporary research warning—not a sell instruction or permanent blacklist."
@@ -169,6 +218,12 @@ def _risk_radar_panel(sources: dict):
     m3.metric("Watch", int((radar_df["severity"] == "WATCH").sum()))
     m4.metric("New/Worsened", len(alerts_df))
 
+    v1, v2 = st.columns([2, 3])
+    with v1:
+        charts.severity_donut(radar_df, key="risk_donut")
+    with v2:
+        charts.risk_bars(radar_df, key="risk_bars")
+
     if not alerts_df.empty:
         st.warning("Risk alerts detected since the previous saved daily snapshot.")
         st.dataframe(alerts_df, use_container_width=True, hide_index=True)
@@ -182,11 +237,12 @@ def _risk_radar_panel(sources: dict):
         key="risk_radar_severity",
     )
     visible = radar_df[radar_df["severity"].isin(severity_filter)] if severity_filter else radar_df.iloc[0:0]
-    st.dataframe(
-        visible[["ticker", "company_name", "sector", "risk_score", "severity", "scanner_score", "sources"]],
-        use_container_width=True,
-        hide_index=True,
-    )
+    with st.expander(f"Flagged stocks table ({len(visible)})", expanded=False):
+        st.dataframe(
+            visible[["ticker", "company_name", "sector", "risk_score", "severity", "scanner_score", "sources"]],
+            use_container_width=True,
+            hide_index=True,
+        )
 
     with st.expander("Why each stock is flagged", expanded=False):
         for _, row in visible.head(30).iterrows():

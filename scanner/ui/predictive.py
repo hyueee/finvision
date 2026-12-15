@@ -19,6 +19,7 @@ from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_D
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
 from ui.common import _render_inline_chart
+from ui import charts
 
 
 def _predictive_backtest_subtab():
@@ -318,6 +319,26 @@ Higher score means more grouped evidence, not a guaranteed direction or return.
     if not visible:
         st.info("No stocks match this filter. Try 'All Setups' or run with a broader universe.")
         return
+
+    # ── Visual overview ───────────────────────────────────────────────────
+    vdf = pd.DataFrame([{
+        "symbol": s_["symbol"], "score": s_["predictive_score"],
+        "setup": SETUP_LAYMAN.get(s_["setup_type"], {}).get("label", s_["setup_type"]),
+        "rsi": s_["rsi"], "rs_vs_spy": s_["rs_vs_spy"], "volume_ratio": max(float(s_["volume_ratio"]), 0.1),
+    } for s_ in visible])
+    pv1, pv2 = st.columns(2)
+    with pv1:
+        charts.top_ideas_bar(vdf, "symbol", "score", "setup", key="pred_top_bar", n=20,
+                             title="Top 20 by predictive score")
+    with pv2:
+        fig = px.scatter(vdf, x="rs_vs_spy", y="rsi", size="volume_ratio", color="setup",
+                         hover_name="symbol", hover_data={"score": True},
+                         title="Strength vs SPY (x) and RSI (y) — bubble = volume ×",
+                         labels={"rs_vs_spy": "20d return vs SPY %", "rsi": "RSI 14"})
+        fig.add_hline(y=70, line_dash="dot", line_color=charts.RED, opacity=0.5)
+        fig.add_hline(y=30, line_dash="dot", line_color=charts.GREEN, opacity=0.5)
+        fig.add_vline(x=0, line_dash="dot", line_color=charts.GREY)
+        charts.show(charts._layout(fig, height=max(300, 28 * min(len(vdf), 20) + 110)), "pred_scatter")
 
     hdr = st.columns([1, 1, 1.6, 1.2, 2, 0.8, 0.8, 1, 0.7])
     for col, label in zip(hdr, ["Symbol", "Price", "Setup Type", "Score", "Active Signals", "RSI", "Vol×", "vs SPY", "ADX"]):

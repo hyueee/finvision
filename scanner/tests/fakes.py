@@ -22,7 +22,7 @@ def fake_ohlcv(symbol: str, bars: int = 400, end: str = "2026-12-14") -> pd.Data
     high = np.maximum(open_, close) * (1 + rng.uniform(0, 0.012, bars))
     low = np.minimum(open_, close) * (1 - rng.uniform(0, 0.012, bars))
     vol = rng.integers(800_000, 6_000_000, bars).astype(float)
-    idx = pd.bdate_range(end=end, periods=bars)
+    idx = pd.bdate_range(end=end, periods=bars, name="Date")
     return pd.DataFrame(
         {"Open": open_, "High": high, "Low": low, "Close": close, "Volume": vol}, index=idx
     )

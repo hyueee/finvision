@@ -19,6 +19,7 @@ from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_D
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
 from ui.common import load_watchlist
+from ui import charts
 
 
 def _earnings_calendar_tab():
@@ -55,6 +56,24 @@ def _earnings_calendar_tab():
         return
 
     st.metric("Upcoming Earnings", len(df))
+    tl = df.copy()
+    tl["date"] = pd.to_datetime(tl["earnings_date"], errors="coerce")
+    tl = tl.dropna(subset=["date"])
+    if not tl.empty:
+        tl["beat rate %"] = tl["beat_rate_pct"].fillna(50)
+        tl["record"] = tl["beat_rate_pct"].apply(
+            lambda b: "no history" if pd.isna(b) else "beats often (≥75%)" if b >= 75 else "mixed" if b >= 50 else "misses often")
+        fig = px.scatter(tl, x="date", y="sector", color="record", text="symbol",
+                         hover_data={"symbol": True, "beat rate %": True, "avg_eps_surprise_pct": True, "date": "|%a %d %b"},
+                         color_discrete_map={"beats often (≥75%)": charts.GREEN, "mixed": charts.AMBER,
+                                             "misses often": charts.RED, "no history": charts.GREY},
+                         title="Earnings timeline — who reports when, coloured by beat history")
+        fig.update_traces(textposition="top center", marker=dict(size=12))
+        fig.add_vrect(x0=pd.Timestamp.now().normalize(), x1=pd.Timestamp.now().normalize() + pd.Timedelta(days=7),
+                      fillcolor=charts.RED, opacity=0.07, line_width=0, annotation_text="next 7 days",
+                      annotation_position="top left")
+        fig.update_layout(yaxis_title=None, xaxis_title=None)
+        charts.show(charts._layout(fig, height=max(320, 45 * tl["sector"].nunique() + 140)), "earn_timeline")
 
     # Color code by beat rate
     for _, row in df.iterrows():

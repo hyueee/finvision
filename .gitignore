@@ -19,3 +19,4 @@ scanner/data/
 Thumbs.db
 .vscode/
 .idea/
+scanner/settings.json
