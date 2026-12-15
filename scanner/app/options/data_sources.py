@@ -4,6 +4,7 @@ from datetime import date, datetime
 
 from app.shared.utils import safe_float
 from app.options.config import SCAN_FILTERS
+from app.shared.parallel import ttl_cache
 
 
 def _dte(expiry_str: str) -> int:
@@ -27,6 +28,7 @@ def _moneyness_pct(strike: float, spot: float) -> float:
     return abs(strike - spot) / spot
 
 
+@ttl_cache(600)
 def fetch_option_chain(symbol: str, filters: dict = None) -> pd.DataFrame:
     if filters is None:
         filters = SCAN_FILTERS

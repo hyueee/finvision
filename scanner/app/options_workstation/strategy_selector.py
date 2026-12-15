@@ -149,35 +149,8 @@ _STRATEGY_WEIGHTS = {
 # Scoring helpers
 # ---------------------------------------------------------------------------
 
-def _volatility_fit(strategy_name: str, avg_iv: float | None) -> int:
-    if avg_iv is None:
-        return 50  # unknown — neutral
-
-    is_credit = strategy_name in _CREDIT_STRATEGIES
-    is_debit = strategy_name in _DEBIT_LONG_GROUP
-
-    if avg_iv > IV_NORMAL_HIGH:         # HIGH IV
-        if is_credit:
-            return 90
-        elif strategy_name in _LONG_PREMIUM:
-            return 20
-        else:
-            return 50
-
-    elif avg_iv < IV_NORMAL_LOW:        # LOW IV
-        if strategy_name in _LONG_DEBIT_GROUP:
-            return 90
-        elif is_credit:
-            return 20
-        else:
-            return 50
-
-    else:                               # NORMAL IV
-        return 65
 
 _LONG_DEBIT_GROUP = _LONG_PREMIUM | _DEBIT_STRATEGIES
-_LONG_LONG_GROUP = _LONG_PREMIUM
-_LONG_DEBIT_GROUP = _LONG_PREMIUM | _DEBIT_STRATEGIES  # redefine to include debit spreads
 
 
 def _volatility_fit_v2(strategy_name: str, avg_iv: float | None) -> int:

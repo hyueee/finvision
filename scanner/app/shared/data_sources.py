@@ -2,8 +2,10 @@ import yfinance as yf
 import pandas as pd
 import datetime
 from app.shared.utils import safe_float, safe_str
+from app.shared.parallel import ttl_cache
 
 
+@ttl_cache(3600)
 def get_short_interest(symbol: str) -> dict:
     """Fetch short interest data from yfinance .info."""
     try:
@@ -19,6 +21,7 @@ def get_short_interest(symbol: str) -> dict:
         return {"short_pct_float": 0.0, "short_days_cover": 0.0, "squeeze_candidate": False}
 
 
+@ttl_cache(900)
 def get_daily_history(symbol: str, period: str = "400d") -> pd.DataFrame:
     try:
         df = yf.Ticker(symbol).history(period=period, interval="1d", auto_adjust=True)
@@ -30,6 +33,7 @@ def get_daily_history(symbol: str, period: str = "400d") -> pd.DataFrame:
         return pd.DataFrame()
 
 
+@ttl_cache(120)
 def get_intraday_history(symbol: str, period: str = "1d", interval: str = "5m") -> pd.DataFrame:
     try:
         df = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=True)
@@ -41,6 +45,7 @@ def get_intraday_history(symbol: str, period: str = "1d", interval: str = "5m") 
         return pd.DataFrame()
 
 
+@ttl_cache(3600)
 def get_ticker_info(symbol: str) -> dict:
     try:
         info = yf.Ticker(symbol).info
@@ -49,6 +54,7 @@ def get_ticker_info(symbol: str) -> dict:
         return {}
 
 
+@ttl_cache(3600)
 def get_earnings_date(symbol: str) -> tuple:
     try:
         cal = yf.Ticker(symbol).calendar

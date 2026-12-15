@@ -1,6 +1,7 @@
 import logging
 from typing import Optional, Callable
 import pandas as pd
+from app.shared.parallel import parallel_map, attach_report
 
 from app.market_scanner.utils import safe_float, safe_str, batch_list
 from app.market_scanner.indicators import (
@@ -301,19 +302,22 @@ def batch_fetch(
 
     # Pass 3: per-ticker info fetch + combine with pre-downloaded history
     offset = len(results)
-    for j, ticker in enumerate(need_fetch):
-        try:
-            row = _fetch_ticker_data_inner(ticker, market, hist_override=histories.get(ticker, pd.DataFrame()))
-            if use_cache:
-                try:
-                    save_ticker_cache(ticker, row)
-                except Exception:
-                    pass
-            results.append(row)
-        except Exception as e:
-            log.warning(f"[{ticker}] skipped: {e}")
 
-        if progress_cb:
-            progress_cb(offset + j + 1, total, ticker)
+    def _one(ticker):
+        row = _fetch_ticker_data_inner(ticker, market, hist_override=histories.get(ticker, pd.DataFrame()))
+        if use_cache:
+            try:
+                save_ticker_cache(ticker, row)
+            except Exception:
+                pass
+        return row
 
-    return pd.DataFrame(results) if results else pd.DataFrame()
+    fetched, report = parallel_map(
+        _one, need_fetch,
+        (lambda done, _n, label: progress_cb(offset + done, total, label)) if progress_cb else None,
+    )
+    for t, err in report.failed.items():
+        log.warning(f"[{t}] skipped: {err}")
+    results.extend(fetched)
+    out = pd.DataFrame(results) if results else pd.DataFrame()
+    return attach_report(out, report)

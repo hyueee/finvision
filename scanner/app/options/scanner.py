@@ -1,4 +1,5 @@
 import pandas as pd
+from app.shared.parallel import parallel_map, attach_report
 
 from app.shared.utils import safe_float
 from app.options.config import MODES, DEFAULT_MODE, SCAN_FILTERS, HIGH_IV_THRESHOLD, LOW_IV_THRESHOLD
@@ -16,25 +17,16 @@ from app.options.strategy import get_strategy
 
 
 def run_scan(watchlist: list, mode: str = DEFAULT_MODE, progress_cb=None) -> pd.DataFrame:
-    results = []
-    total = len(watchlist)
-
-    for i, symbol in enumerate(watchlist):
-        if progress_cb:
-            progress_cb(i, total, symbol)
-        try:
-            df = _scan_symbol(symbol, mode)
-            if not df.empty:
-                results.append(df)
-        except Exception:
-            continue
-
+    results, report = parallel_map(
+        lambda sym: _scan_symbol(sym, mode), watchlist, progress_cb,
+        is_empty=lambda r: r is None or r.empty,
+    )
     if not results:
-        return pd.DataFrame()
+        return attach_report(pd.DataFrame(), report)
 
     combined = pd.concat(results, ignore_index=True)
     combined = _apply_mode_sort(combined, mode)
-    return _ensure_columns(combined)
+    return attach_report(_ensure_columns(combined), report)
 
 
 def _scan_symbol(symbol: str, mode: str) -> pd.DataFrame:

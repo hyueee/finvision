@@ -1,4 +1,5 @@
 import pandas as pd
+from app.shared.parallel import parallel_map, attach_report
 from app.shared.data_sources import get_daily_history, get_short_interest
 from app.shared.events import get_event_info
 from app.shared.stage_analysis import classify_stage, get_stage_info
@@ -81,19 +82,14 @@ def scan_symbol(symbol: str, mode: str) -> dict | None:
 
 
 def run_scan(watchlist: list, mode: str, progress_cb=None) -> pd.DataFrame:
-    results = []
-    for i, symbol in enumerate(watchlist):
-        if progress_cb:
-            progress_cb(i, len(watchlist), symbol)
-        result = scan_symbol(symbol, mode)
-        if result:
-            results.append(result)
+    results, report = parallel_map(lambda sym: scan_symbol(sym, mode), watchlist, progress_cb)
     if not results:
-        return pd.DataFrame()
+        return attach_report(pd.DataFrame(), report)
 
     df = pd.DataFrame(results)
 
     # Post-processing: compute RS Rank across the scanned universe
     df = rank_rs(df)
 
-    return df.sort_values("total_score", ascending=False).reset_index(drop=True)
+    df = df.sort_values("total_score", ascending=False).reset_index(drop=True)
+    return attach_report(df, report)

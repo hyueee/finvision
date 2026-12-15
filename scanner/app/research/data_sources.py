@@ -5,6 +5,7 @@ import pandas as pd
 from typing import Optional
 
 from .utils import safe_float, safe_str, safe_int
+from app.shared.parallel import ttl_cache
 
 
 class YFinanceSource:
@@ -61,6 +62,7 @@ class YFinanceSource:
             return pd.DataFrame()
 
 
+@ttl_cache(900)
 def fetch_all(ticker: str) -> dict:
     src = YFinanceSource(ticker)
     info = src.get_info()

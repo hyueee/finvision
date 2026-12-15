@@ -18,6 +18,7 @@ from .strategy_selector import rank_strategies, get_top_strategies
 from .entry_pricing import build_strategy_setup
 from .explanations import generate_scanner_summary, explain_opportunity_category
 from .utils import safe_float, today_str
+from app.shared.parallel import parallel_map, attach_report
 
 try:
     import pandas as pd
@@ -161,8 +162,6 @@ def scan_universe(tickers: list, progress_cb=None) -> "pd.DataFrame":
     pd.DataFrame sorted by total_options_score descending.
     All output is research-oriented. No trade signals.
     """
-    results = []
-    total = len(tickers)
 
     # Deduplicate while preserving order
     seen = set()
@@ -172,13 +171,7 @@ def scan_universe(tickers: list, progress_cb=None) -> "pd.DataFrame":
             seen.add(t.upper())
             unique_tickers.append(t.upper())
 
-    for i, ticker in enumerate(unique_tickers):
-        if progress_cb:
-            try:
-                progress_cb(i, total, ticker)
-            except Exception:
-                pass
-
+    def _scan_one(ticker):
         row = {
             "ticker": ticker,
             "company_name": None,
@@ -255,15 +248,13 @@ def scan_universe(tickers: list, progress_cb=None) -> "pd.DataFrame":
                 row["skipped"] = True
                 row["skip_reason"] = f"Price ${price:.2f} below minimum ${MIN_PRICE}"
                 row["category"] = "AVOID_LOW_LIQUIDITY"
-                results.append(row)
-                continue
+                return row
 
             if avg_vol < MIN_AVG_VOL:
                 row["skipped"] = True
                 row["skip_reason"] = f"Avg volume {avg_vol:,.0f} below minimum {MIN_AVG_VOL:,}"
                 row["category"] = "AVOID_LOW_LIQUIDITY"
-                results.append(row)
-                continue
+                return row
 
             # 3. Option chain
             chain_df = fetch_option_chain(ticker, current_price=price)
@@ -274,8 +265,7 @@ def scan_universe(tickers: list, progress_cb=None) -> "pd.DataFrame":
                 row["total_options_score"] = 0.0
                 row["rating"] = "AVOID"
                 row["beginner_summary"] = f"{ticker} has no qualifying option contracts — avoid for now."
-                results.append(row)
-                continue
+                return row
 
             # 4. Chain summary
             chain_summary = chain_liquidity_summary(chain_df)
@@ -376,11 +366,13 @@ def scan_universe(tickers: list, progress_cb=None) -> "pd.DataFrame":
             row["skip_reason"] = f"Error: {str(e)[:120]}"
             row["skipped"] = True
 
-        results.append(row)
+        return row
+
+    results, _report = parallel_map(_scan_one, unique_tickers, progress_cb)
 
     if pd is None or not results:
         return results  # fallback: plain list
 
     df = pd.DataFrame(results)
     df = df.sort_values("total_options_score", ascending=False).reset_index(drop=True)
-    return df
+    return attach_report(df, _report)

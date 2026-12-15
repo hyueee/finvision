@@ -20,6 +20,7 @@ from .config import (
     MIN_OPTION_VOLUME, MIN_OPEN_INTEREST, MAX_SPREAD_PCT, MIN_DTE, MAX_DTE,
 )
 from .utils import safe_float
+from app.shared.parallel import ttl_cache
 
 
 # ---------------------------------------------------------------------------
@@ -114,6 +115,7 @@ def _process_leg(df: "pd.DataFrame", expiry: str, dte_val: int, option_type: str
 # Public API
 # ---------------------------------------------------------------------------
 
+@ttl_cache(600)
 def fetch_option_chain(ticker: str, min_dte: int = MIN_DTE, max_dte: int = MAX_DTE,
                        current_price: float = None) -> "pd.DataFrame":
     """

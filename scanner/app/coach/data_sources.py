@@ -2,6 +2,7 @@ from __future__ import annotations
 import pandas as pd
 import yfinance as yf
 from .utils import safe_float, safe_str
+from app.shared.parallel import ttl_cache
 
 
 class YFinanceSource:
@@ -31,6 +32,7 @@ class YFinanceSource:
             return pd.DataFrame()
 
 
+@ttl_cache(900)
 def fetch_all(ticker: str) -> dict:
     """
     Fetch all relevant data for a given ticker from Yahoo Finance.
@@ -253,6 +255,7 @@ def fetch_all(ticker: str) -> dict:
     return data
 
 
+@ttl_cache(900)
 def get_history(ticker: str, period: str = "1y") -> pd.DataFrame:
     """Fetch price history for a ticker. Returns empty DataFrame on failure."""
     try:

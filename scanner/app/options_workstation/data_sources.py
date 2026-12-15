@@ -21,6 +21,7 @@ except ImportError:
     np = None
 
 from .utils import safe_float
+from app.shared.parallel import ttl_cache
 
 
 # ---------------------------------------------------------------------------
@@ -87,6 +88,7 @@ def _pct_change(new_val, old_val):
 # Main fetch functions
 # ---------------------------------------------------------------------------
 
+@ttl_cache(600)
 def fetch_stock_data(ticker: str) -> dict:
     """
     Fetch comprehensive stock data for a single ticker via yfinance.
@@ -253,6 +255,7 @@ def fetch_stock_data(ticker: str) -> dict:
     return result
 
 
+@ttl_cache(300)
 def fetch_market_context() -> dict:
     """
     Fetch macro market context from ^VIX, SPY, and QQQ.

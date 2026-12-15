@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from app.shared.data_sources import get_ticker_info
 from app.shared.events import get_event_info
 from app.shared.utils import safe_float
+from app.shared.parallel import ttl_cache
 
 try:
     import yfinance as yf
@@ -15,6 +16,7 @@ except ImportError:
     _YF_AVAILABLE = False
 
 
+@ttl_cache(3600)
 def get_earnings_surprise_history(symbol: str, quarters: int = 4) -> list[dict]:
     """
     Return last N quarters of EPS beat/miss + revenue beat/miss.
