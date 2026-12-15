@@ -1,0 +1,220 @@
+"""FinVision UI — today (split from app.py)."""
+import streamlit as st
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+import json
+import os
+import sys
+from datetime import datetime
+from app.shared.outputs import save_scanner_outputs, load_latest
+from app.shared.universe import get_universe, get_universe_breakdown
+from app.intraday.config import MODES as INTRADAY_MODES, DEFAULT_MODE as INTRADAY_DEFAULT, MODE_DESCRIPTIONS as INTRADAY_MODE_DESC
+from app.intraday.outputs import save_outputs as save_intraday_outputs, load_latest as load_intraday_latest
+from app.swing.config import MODES as SWING_MODES, DEFAULT_MODE as SWING_DEFAULT, MODE_DESCRIPTIONS as SWING_MODE_DESC
+from app.swing.outputs import save_outputs as save_swing_outputs, load_latest as load_swing_latest
+from app.longterm.config import MODES as LONGTERM_MODES, DEFAULT_MODE as LONGTERM_DEFAULT, MODE_DESCRIPTIONS as LONGTERM_MODE_DESC
+from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_DEFAULT
+from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
+from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
+
+
+def _analysis_hub_tab():
+    """One place to interpret the latest analysis across FinVision tools."""
+    st.subheader("Today's Analysis Hub")
+    st.caption("Start here to understand what the latest scans mean, then open the relevant tool for the full explanation.")
+    st.warning("**Data quality:** prices and option chains come from Yahoo Finance. Stock data may be delayed; option quotes can reflect the prior session. Always verify price, liquidity, corporate actions, and earnings timing with your broker before acting.")
+
+    with st.expander("How to read FinVision scores", expanded=False):
+        st.markdown(
+            "- **Scanner score** ranks the quality of a market or investment setup.\n"
+            "- **Strategy score** measures how well an options strategy fits trend, IV, liquidity, and event timing.\n"
+            "- **Entry score** measures how executable the suggested order is: strategy fit (65%), quote quality (25%), and liquidity (10%).\n"
+            "- A high score is not a prediction. Check the thesis, risk, event calendar, and price range before making any decision."
+        )
+
+    latest = []
+    for label, loader, score_col, fields in [
+        ("Intraday", load_intraday_latest, "total_score", ["symbol", "total_score", "setup_bucket", "current_price"]),
+        ("Swing", load_swing_latest, "total_score", ["symbol", "total_score", "setup_bucket", "current_price"]),
+        ("Long-Term", load_longterm_latest, "total_score", ["symbol", "total_score", "investment_bucket", "current_price"]),
+        ("Options", load_options_latest, "total_score", ["underlying", "total_score", "strategy_hint", "bid", "ask"]),
+    ]:
+        try:
+            df = loader()
+            if df is not None and not df.empty:
+                latest.append((label, df, score_col, fields))
+        except Exception:
+            pass
+    try:
+        from app.options_workstation.outputs import load_latest_scanner
+        ws_df = load_latest_scanner()
+        if ws_df is not None and not ws_df.empty:
+            latest.append(("Options Workstation", ws_df, "total_options_score", ["ticker", "total_options_score", "top_strategy_1", "top_setup_1_action", "top_setup_1_score"]))
+    except Exception:
+        pass
+
+    risk_sources = {
+        label: df for label, df, _, _ in latest
+        if label in ("Intraday", "Swing", "Long-Term", "Options Workstation")
+    }
+    try:
+        from app.market_scanner.outputs import load_latest_scan
+        market_latest = load_latest_scan().get("full_scan")
+        if market_latest is not None and not market_latest.empty:
+            risk_sources["Market"] = market_latest
+    except Exception:
+        pass
+
+    metrics = {label: df for label, df, _, _ in latest}
+    c1, c2, c3, c4 = st.columns(4)
+    for column, label in zip([c1, c2, c3, c4], ["Intraday", "Swing", "Long-Term", "Options"]):
+        column.metric(label, f"{len(metrics[label])} latest ideas" if label in metrics else "No saved scan")
+    if not latest:
+        st.info("No saved scan results yet. Run an Intraday, Swing, Long-Term, or Options scan to populate this hub.")
+        return
+    for label, df, score_col, fields in latest:
+        st.divider()
+        st.markdown(f"### {label}")
+        available = [field for field in fields if field in df.columns]
+        view = df.sort_values(score_col, ascending=False)[available].head(5) if score_col in df.columns else df[available].head(5)
+        st.dataframe(view, use_container_width=True, hide_index=True)
+        if label == "Options Workstation":
+            st.caption("Open Options → Opportunity Scanner for contract direction, net debit/credit range, and payoff analysis.")
+
+    diagnostic_sources = {label: (df, score_col) for label, df, score_col, _ in latest}
+    if "Market" in risk_sources:
+        diagnostic_sources["Market"] = (risk_sources["Market"], "total_score")
+    _score_diagnostics_panel(diagnostic_sources)
+    _risk_radar_panel(risk_sources)
+
+
+def _score_diagnostics_panel(sources: dict):
+    """Show whether saved scanner scores discriminate and avoid redundant inputs."""
+    from app.shared.score_diagnostics import analyze_score_distribution
+
+    st.divider()
+    st.markdown("## 🧪 Score Quality Diagnostics")
+    st.caption(
+        "Audits score dispersion, missingness, resolution, saturation, and highly correlated components. "
+        "This checks scoring behavior; it does not establish predictive performance."
+    )
+
+    reports = {}
+    rows = []
+    for label, (df, score_col) in sources.items():
+        report = analyze_score_distribution(df, score_col)
+        if report["summary"]:
+            reports[label] = report
+            rows.append({"scanner": label, **report["summary"]})
+    if not rows:
+        st.info("Run and save a scanner to populate score-quality diagnostics.")
+        return
+
+    summary_df = pd.DataFrame(rows)
+    show_columns = [
+        "scanner", "rows", "mean", "std_dev", "p10", "median", "p90",
+        "spread_p90_p10", "missing_pct", "unique_pct", "diagnostic_flags",
+    ]
+    st.dataframe(summary_df[show_columns], use_container_width=True, hide_index=True)
+
+    selected = st.selectbox("Inspect scanner components", list(reports), key="score_diag_scanner")
+    report = reports[selected]
+    if not report["components"].empty:
+        st.markdown("**Component relationship to final score**")
+        st.dataframe(report["components"], use_container_width=True, hide_index=True)
+    if report["redundancy_flags"]:
+        st.warning("Potential component redundancy detected (absolute correlation ≥ 0.85). Review before changing weights.")
+        st.dataframe(pd.DataFrame(report["redundancy_flags"]), use_container_width=True, hide_index=True)
+    else:
+        st.success("No highly correlated score-component pair detected in this saved result.")
+
+
+def _risk_radar_panel(sources: dict):
+    """Render the cross-scanner Avoid for Now radar, alerts, history, and peers."""
+    from app.shared.risk_radar import (
+        build_peer_comparison,
+        build_risk_alerts,
+        build_risk_radar,
+        load_risk_history,
+        record_risk_snapshot,
+    )
+
+    st.divider()
+    st.markdown("## 🛡️ Risk Radar — Avoid for Now")
+    st.caption(
+        "Aggregates concrete caution evidence from the latest saved scans. "
+        "This is a temporary research warning—not a sell instruction or permanent blacklist."
+    )
+
+    radar_df = build_risk_radar(sources)
+    if radar_df.empty:
+        st.success("No stocks currently meet the Risk Radar warning threshold in the saved scan results.")
+        return
+
+    history_before = load_risk_history()
+    alerts_df = build_risk_alerts(radar_df, history_before)
+    try:
+        history = record_risk_snapshot(radar_df)
+    except Exception as exc:
+        history = history_before
+        st.caption(f"Risk history could not be saved: {exc}")
+
+    high_count = int((radar_df["severity"] == "HIGH").sum())
+    elevated_count = int((radar_df["severity"] == "ELEVATED").sum())
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("High Risk", high_count)
+    m2.metric("Elevated", elevated_count)
+    m3.metric("Watch", int((radar_df["severity"] == "WATCH").sum()))
+    m4.metric("New/Worsened", len(alerts_df))
+
+    if not alerts_df.empty:
+        st.warning("Risk alerts detected since the previous saved daily snapshot.")
+        st.dataframe(alerts_df, use_container_width=True, hide_index=True)
+    else:
+        st.info("No newly added or materially worsened warnings versus the previous daily snapshot.")
+
+    severity_filter = st.multiselect(
+        "Severity",
+        ["HIGH", "ELEVATED", "WATCH"],
+        default=["HIGH", "ELEVATED"],
+        key="risk_radar_severity",
+    )
+    visible = radar_df[radar_df["severity"].isin(severity_filter)] if severity_filter else radar_df.iloc[0:0]
+    st.dataframe(
+        visible[["ticker", "company_name", "sector", "risk_score", "severity", "scanner_score", "sources"]],
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    with st.expander("Why each stock is flagged", expanded=False):
+        for _, row in visible.head(30).iterrows():
+            st.markdown(f"**{row['ticker']} — {row['severity']} ({row['risk_score']}/100)**")
+            st.caption(str(row["reasons"]))
+
+    if history is not None and not history.empty and history["snapshot_date"].nunique() > 1:
+        daily = history.groupby(["snapshot_date", "severity"]).size().reset_index(name="stocks")
+        history_fig = px.line(
+            daily,
+            x="snapshot_date",
+            y="stocks",
+            color="severity",
+            markers=True,
+            title="Risk Radar History",
+            color_discrete_map={"HIGH": "#ef4444", "ELEVATED": "#f59e0b", "WATCH": "#60a5fa"},
+        )
+        st.plotly_chart(history_fig, use_container_width=True, key="risk_radar_history_chart")
+    else:
+        st.caption("Risk history starts today. Trend charts and change alerts appear after another daily snapshot is available.")
+
+    st.markdown("### Safer Same-Sector Comparison")
+    st.caption("Compares a flagged stock with higher-scoring, unflagged peers found in the same saved scanner data.")
+    selected = st.selectbox("Flagged stock", radar_df["ticker"].tolist(), key="risk_peer_ticker")
+    peer_df = build_peer_comparison(selected, sources, radar_df)
+    if peer_df.empty:
+        st.info("No unflagged same-sector peer is available in the current saved results.")
+    else:
+        target = radar_df[radar_df["ticker"] == selected].iloc[0]
+        st.warning(f"{selected} Caution Index: {target['risk_score']}/100 — {target['reasons']}")
+        st.dataframe(peer_df, use_container_width=True, hide_index=True)
