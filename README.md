@@ -126,8 +126,8 @@ python scanner\daily_scan.py --paper                  # also advance the paper-t
 $py = "$PWD\.venv\Scripts\python.exe"
 # Digest at 06:30 Tue-Sat, after each US close
 schtasks /Create /TN "FinVision daily" /SC WEEKLY /D TUE,WED,THU,FRI,SAT /ST 06:30 /TR "`"$py`" `"$PWD\scanner\daily_scan.py`" --scanners swing,longterm --paper"
-# Price alerts every 30 min during US trading hours (21:30-04:30 MYT, Mon-Fri)
-schtasks /Create /TN "FinVision alerts" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 21:30 /RI 30 /DU 0007:00 /TR "`"$py`" `"$PWD\scanner\daily_scan.py`" --alerts-only"
+# Price alerts every 30 min, 21:30-05:00 MYT Mon-Fri (US hours: 22:30-05:00 Nov-Mar, 21:30-04:00 Mar-Nov)
+schtasks /Create /TN "FinVision alerts" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 21:30 /RI 30 /DU 0007:30 /TR "`"$py`" `"$PWD\scanner\daily_scan.py`" --alerts-only"
 ```
 
 **macOS / Linux (cron):** `30 6 * * 2-6 cd /path/to/finvision && .venv/bin/python scanner/daily_scan.py`
