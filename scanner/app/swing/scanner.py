@@ -93,7 +93,7 @@ EVENT_CHECK_TOP = 80  # earnings can only lower a score, so only the leaders nee
 
 def run_scan(watchlist: list, mode: str, progress_cb=None) -> pd.DataFrame:
     from app.shared.marketdata import prepare_scan
-    watchlist = prepare_scan(list(watchlist))
+    watchlist = prepare_scan(list(watchlist), progress_cb=progress_cb)
     results, report = parallel_map(lambda sym: scan_symbol(sym, mode, event=NO_EVENT), watchlist, progress_cb)
     if not results:
         return attach_report(pd.DataFrame(), report)

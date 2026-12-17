@@ -1,8 +1,8 @@
 """Bulk market data + scan universe + liquidity prescreen.
 
 Why: scanning 560 tickers one request at a time is the slowest part of
-FinVision. Here one batched ``yf.download`` call fetches daily bars for the
-whole universe; ``get_daily_history`` then serves every scanner from that
+FinVision. Here daily bars for the whole universe are fetched once on a wide thread
+pool; ``get_daily_history`` then serves every scanner from that
 in-memory store. Fundamentals and earnings dates (slow, change rarely) are
 cached on disk for a day.
 
@@ -31,7 +31,6 @@ CACHE_DIR = os.path.join(_SCANNER_DIR, "data", "cache")
 SP500_URL = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
 PRESCREEN_MIN_LIST = 40
 STORE_TTL = 15 * 60  # seconds a bulk-downloaded history stays fresh
-BATCH = 120
 
 DEFAULT_FILTERS = {"universe": "sp500_etf", "min_price": 5.0, "min_dollar_vol_m": 20.0, "min_rel_vol": 0.0}
 
@@ -138,38 +137,47 @@ def put_store(symbol: str, df: pd.DataFrame) -> None:
         _STORE[symbol] = (time.time(), df)
 
 
+PRICE_WORKERS = int(os.environ.get("FINVISION_PRICE_WORKERS", "16"))
+
+
+def _fetch_many(symbols: list[str], fetch, progress_cb=None, label="Downloading prices") -> int:
+    """Run ``fetch(sym) -> DataFrame|None`` over symbols on a thread pool (Ticker.history per symbol;
+    yf.download's own threading can stall inside a server thread). Returns # loaded."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    loaded, total = 0, len(symbols)
+    if not total:
+        return 0
+    with ThreadPoolExecutor(max_workers=min(PRICE_WORKERS, total)) as pool:
+        futs = {pool.submit(fetch, s): s for s in symbols}
+        for i, f in enumerate(as_completed(futs)):
+            try:
+                if f.result() is not None:
+                    loaded += 1
+            except Exception:
+                pass
+            if progress_cb and (i % 10 == 0 or i == total - 1):
+                try:
+                    progress_cb(i, total, f"{label} {i + 1}/{total}")
+                except Exception:
+                    pass
+    return loaded
+
+
 def prime_daily(symbols: list[str], period: str = "2y", progress_cb=None) -> int:
-    """Download daily bars for every symbol not already fresh in the store. Returns # loaded."""
+    """Load daily bars for every symbol not already fresh in the store. Returns # loaded."""
     import yfinance as yf
 
     need = [s for s in dict.fromkeys(symbols) if from_store(s, "5d") is None]
-    loaded = 0
-    for i in range(0, len(need), BATCH):
-        chunk = need[i:i + BATCH]
-        if progress_cb:
-            try:
-                progress_cb(i, len(need), f"Downloading prices {i + 1}-{i + len(chunk)} of {len(need)}")
-            except Exception:
-                pass
-        try:
-            raw = yf.download(chunk, period=period, interval="1d", group_by="ticker", auto_adjust=True,
-                              threads=True, progress=False)
-        except Exception:
-            continue
-        if raw is None or raw.empty:
-            continue
-        for sym in chunk:
-            try:
-                df = raw[sym] if isinstance(raw.columns, pd.MultiIndex) else raw
-            except KeyError:
-                continue
-            df = df.dropna(how="all")
-            if df.empty or "Close" not in df:
-                continue
-            df.index = pd.to_datetime(df.index)
-            put_store(sym, df)
-            loaded += 1
-    return loaded
+
+    def fetch(sym):
+        df = yf.Ticker(sym).history(period=period, interval="1d", auto_adjust=True)
+        if df is None or df.empty or "Close" not in df:
+            return None
+        df.index = pd.to_datetime(df.index)
+        put_store(sym, df)
+        return df
+
+    return _fetch_many(need, fetch, progress_cb, "Downloading prices")
 
 
 _INTRA: dict[tuple, tuple[float, pd.DataFrame]] = {}
@@ -183,28 +191,18 @@ def intraday_from_store(symbol: str, period: str, interval: str) -> pd.DataFrame
     return hit[1].copy()
 
 
-def prime_intraday(symbols: list[str], period: str = "1d", interval: str = "5m") -> int:
+def prime_intraday(symbols: list[str], period: str = "1d", interval: str = "5m", progress_cb=None) -> int:
     import yfinance as yf
-    loaded = 0
-    for i in range(0, len(symbols), BATCH):
-        chunk = symbols[i:i + BATCH]
-        try:
-            raw = yf.download(chunk, period=period, interval=interval, group_by="ticker", auto_adjust=True,
-                              threads=True, progress=False)
-        except Exception:
-            continue
-        if raw is None or raw.empty:
-            continue
-        for sym in chunk:
-            try:
-                df = (raw[sym] if isinstance(raw.columns, pd.MultiIndex) else raw).dropna(how="all")
-            except KeyError:
-                continue
-            if not df.empty:
-                df.index = pd.to_datetime(df.index)
-                _INTRA[(sym, period, interval)] = (time.time(), df)
-                loaded += 1
-    return loaded
+
+    def fetch(sym):
+        df = yf.Ticker(sym).history(period=period, interval=interval, auto_adjust=True)
+        if df is None or df.empty:
+            return None
+        df.index = pd.to_datetime(df.index)
+        _INTRA[(sym, period, interval)] = (time.time(), df)
+        return df
+
+    return _fetch_many(list(dict.fromkeys(symbols)), fetch, progress_cb, "Downloading intraday bars")
 
 
 # ── prescreen ───────────────────────────────────────────────────────────────

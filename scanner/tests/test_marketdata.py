@@ -15,22 +15,25 @@ from app.shared import marketdata as md  # noqa: E402
 from tests.fakes import fake_ohlcv  # noqa: E402
 
 
-class FakeDownload:
+class FakeYF:
+    """Stands in for yfinance.Ticker; counts history() calls."""
     def __init__(self, thin=(), cheap=()):
         self.calls = 0
         self.thin, self.cheap = set(thin), set(cheap)
 
-    def __call__(self, tickers, period="2y", **k):
-        self.calls += 1
-        frames = {}
-        for s in tickers:
-            df = fake_ohlcv(s)
-            if s in self.thin:
-                df["Volume"] = 1000.0
-            if s in self.cheap:
-                df[["Open", "High", "Low", "Close"]] = 2.0
-            frames[s] = df
-        return pd.concat(frames, axis=1)
+    def __call__(self, sym, *a, **k):
+        outer = self
+
+        class T:
+            def history(self, period="2y", **kw):
+                outer.calls += 1
+                df = fake_ohlcv(sym)
+                if sym in outer.thin:
+                    df["Volume"] = 1000.0
+                if sym in outer.cheap:
+                    df[["Open", "High", "Low", "Close"]] = 2.0
+                return df
+        return T()
 
 
 class UniverseTests(unittest.TestCase):
@@ -49,24 +52,26 @@ class StoreAndPrescreenTests(unittest.TestCase):
     def setUp(self):
         md._STORE.clear()
 
-    def test_batch_download_feeds_daily_history(self):
-        fake = FakeDownload()
+    def test_bulk_fetch_feeds_daily_history(self):
+        fake = FakeYF()
         syms = [f"T{i}" for i in range(250)]
-        with mock.patch("yfinance.download", fake):
-            self.assertEqual(md.prime_daily(syms), 250)
-        self.assertEqual(fake.calls, 3)  # 250 symbols in batches of 120
+        seen = []
+        with mock.patch("yfinance.Ticker", fake):
+            self.assertEqual(md.prime_daily(syms, progress_cb=lambda i, n, lab: seen.append((i, n))), 250)
+        self.assertEqual(fake.calls, 250)
+        self.assertEqual(seen[-1], (249, 250))  # progress reaches the end
         from app.shared.data_sources import get_daily_history
         with mock.patch("yfinance.Ticker", side_effect=AssertionError("should not hit Yahoo")):
             df = get_daily_history("T7", period="60d")
         self.assertTrue(40 <= len(df) <= 45)
         # a second prime is a no-op while fresh
-        with mock.patch("yfinance.download", fake):
+        with mock.patch("yfinance.Ticker", fake):
             md.prime_daily(syms)
-        self.assertEqual(fake.calls, 3)
+        self.assertEqual(fake.calls, 250)
 
     def test_prescreen_drops_illiquid_and_penny(self):
-        fake = FakeDownload(thin={"THIN"}, cheap={"PENNY"})
-        with mock.patch("yfinance.download", fake), \
+        fake = FakeYF(thin={"THIN"}, cheap={"PENNY"})
+        with mock.patch("yfinance.Ticker", fake), \
              mock.patch.object(md, "filters", return_value=dict(md.DEFAULT_FILTERS)):
             kept, summary = md.prescreen(["AAA", "BBB", "THIN", "PENNY"])
         self.assertEqual(sorted(kept), ["AAA", "BBB"])
@@ -77,7 +82,7 @@ class StoreAndPrescreenTests(unittest.TestCase):
         df = fake_ohlcv("X")
         liq = md.liquidity(df)
         self.assertGreater(liq["rel_vol"], 0)
-        with mock.patch("yfinance.download", FakeDownload()):
+        with mock.patch("yfinance.Ticker", FakeYF()):
             kept, _ = md.prescreen(["X"], f={"min_rel_vol": 50})
         self.assertEqual(kept, [])
 

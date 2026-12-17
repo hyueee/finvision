@@ -46,7 +46,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo FinVision Guild is starting at http://localhost:8600
+echo FinVision OPS is starting at http://localhost:8600
 echo Classic tools run in the background at http://localhost:8501
 echo Keep this window open while you play. Close it to stop FinVision.
 echo.

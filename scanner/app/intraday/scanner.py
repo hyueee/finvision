@@ -72,8 +72,8 @@ def scan_symbol(symbol: str, mode: str) -> dict | None:
 def run_scan(watchlist: list, mode: str, progress_cb=None) -> pd.DataFrame:
     from app.shared.marketdata import prepare_scan
     from app.shared.marketdata import prime_intraday
-    watchlist = prepare_scan(list(watchlist))
-    prime_intraday(watchlist, period=INTRADAY_PERIOD, interval=INTRADAY_INTERVAL)
+    watchlist = prepare_scan(list(watchlist), progress_cb=progress_cb)
+    prime_intraday(watchlist, period=INTRADAY_PERIOD, interval=INTRADAY_INTERVAL, progress_cb=progress_cb)
     results, report = parallel_map(lambda sym: scan_symbol(sym, mode), watchlist, progress_cb)
     if not results:
         return attach_report(pd.DataFrame(), report)
