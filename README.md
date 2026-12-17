@@ -17,11 +17,12 @@ Double-click **`Start FinVision.bat`**. The first run creates the Python environ
 
 ## 🤖 AI Trading Desk (live paper trading)
 
-Claude's bot trades a **paper account only** during US market hours (9:30–16:00 New York), and studies after the close. There is no code path to a real-money account.
+Claude's bot trades a **paper account only** with its own budget (default **$5,000**; the bot keeps its own books even if the broker's paper balance is larger) during US market hours (9:30–16:00 New York), and studies after the close. There is no code path to a real-money account.
 
 - **Brokers:** Moomoo OpenAPI via OpenD (simulated environment, stocks + options), Webull OpenAPI sandbox (paper keys; production hosts are refused), Alpaca paper, or the built-in simulator on live Yahoo prices. Broker SDKs install from `scanner/requirements-brokers.txt` and are optional. `FINVISION_BROKER=auto` picks the first one that connects.
 - **Playbooks:** opening-range breakout on 5-minute bars (calls when relative volume is extreme), breakdowns via puts when SPY is red, and swing entries from the Swing scanner. Intraday trades close before the bell.
-- **Risk:** per-trade risk, max positions, max % per name, daily loss limit (halts and flattens intraday trades), and protect mode once the daily target is banked (stops to breakeven, no new intraday trades).
+- **Every decision explained:** each buy, sell, skip, stop adjustment and rule change is logged with the reasons and the plan (entry, stop, target, $ at risk, exit rule).
+- **Risk:** pattern-day-trader guard under $25k (3 day trades per 5 sessions), per-trade risk, max positions, max % per name, daily loss limit (halts and flattens intraday trades), and protect mode once the daily target is banked (stops to breakeven, no new intraday trades).
 - **Self-tuning:** each evening the bot replays ~55 sessions of 5-minute bars. It adopts a new parameter set only if it beats the current rules on held-out sessions, within fixed bounds. Risk steps up at most 25% at a time. The AI reviews the day, and its suggestions go through the same test.
 - **Live data:** real-time candlesticks (lightweight-charts) with VWAP, and a quote stream (`/api/stream`).
 

@@ -1,5 +1,4 @@
 import { motion } from "framer-motion";
-import { useEffect, useState } from "react";
 import type { Mood } from "../api";
 
 export const MOOD_COLOR: Record<Mood, string> = { happy: "#3be8ff", excited: "#ffb547", worried: "#ff4d5e", neutral: "#8aa4b8" };
@@ -31,19 +30,13 @@ export function Aria({ mood = "neutral", size = 72 }: { mood?: Mood; size?: numb
   );
 }
 
-function useTyped(text: string, speed = 14) {
-  const [n, setN] = useState(0);
-  useEffect(() => { setN(0); const id = setInterval(() => setN((k) => { if (k >= text.length) { clearInterval(id); return k; } return k + 2; }), speed); return () => clearInterval(id); }, [text, speed]);
-  return text.slice(0, n);
-}
-
 export function AriaSays({ mood = "neutral", text, size = 64, label }: { mood?: Mood; text: string; size?: number; label?: string }) {
-  const shown = useTyped(text);
+  const shown = text;
   return (
     <div className="aria" style={{ ["--mood" as any]: MOOD_COLOR[mood] }}>
       <div className="aria-core"><Aria mood={mood} size={size} /></div>
       <div className="aria-log">
-        <div className="h">AI ANALYST // {label ?? MOOD_TAG[mood]}</div>
+        <div className="h">AI ANALYST · {label ?? MOOD_TAG[mood]}</div>
         <div className="t">{shown}{shown.length < text.length && <span className="caret" />}</div>
       </div>
     </div>

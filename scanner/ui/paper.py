@@ -170,7 +170,7 @@ def _live_controls(engine, runner):
     c1, c2, c3 = st.columns([1.3, 1, 2])
     run = c1.button("▶ Run today's step", type="primary", key="paper_step", use_container_width=True)
     with c2.popover("↺ Reset account", use_container_width=True):
-        cash = st.number_input("Starting cash ($)", 1_000, 10_000_000, 100_000, 10_000, key="paper_reset_cash")
+        cash = st.number_input("Starting cash ($)", 1_000, 10_000_000, 5_000, 1_000, key="paper_reset_cash")
         if st.button("Confirm reset — wipes trades", key="paper_reset_go"):
             cfg = engine.BotConfig.from_dict({**(acct or {}).get("config", {}), "starting_cash": cash})
             runner.reset_account(cfg)

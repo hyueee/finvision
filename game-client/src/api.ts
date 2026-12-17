@@ -31,14 +31,18 @@ export type Quote = { symbol: string; price: number; prev_close: number; change_
 export type Session = { state: "OPEN" | "PRE" | "CLOSED"; label: string; ny_time: string; minutes_to_close?: number; next_open?: string; hours_to_open?: number };
 export type Bar = { t: number; o: number; h: number; l: number; c: number; v: number };
 export type DeskPos = { symbol: string; qty: number; avg_cost: number; price: number; kind: string; underlying: string; market_value: number;
-  unrealized: number; unrealized_pct: number; playbook: string; stop: number | null; target: number | null };
+  unrealized: number; unrealized_pct: number; playbook: string; stop: number | null; target: number | null;
+  intent?: string; plan?: Record<string, any> | null; why?: string[] | null; opened?: string | null };
+export type LogEntry = { time: string; kind: string; text: string; symbol?: string; why?: string[]; plan?: Record<string, any> };
 export type DayRec = { date: string; pl: number; equity: number; trades: number; wins: number; target: number; hit_target: boolean };
 export type Desk = {
   broker: { name: string; paper: boolean; connected: boolean; quotes?: string; stock_account?: number; option_account?: number };
   broker_errors: Record<string, string>; session: Session; status: string; enabled: boolean; last_tick: string | null; last_error: string | null;
   account: { cash?: number; equity?: number; buying_power?: number; error?: string }; positions: DeskPos[]; orders: any[];
   day: { date?: string; start_equity?: number; pl?: number; equity?: number; halted?: boolean; protect?: boolean; trades?: number; wins?: number; realized?: number };
-  params: Record<string, any>; history: DayRec[]; journal: any[]; log: { time: string; kind: string; text: string; symbol?: string }[]; tuning: any[];
+  params: Record<string, any>; history: DayRec[]; journal: any[]; log: LogEntry[]; tuning: any[];
+  books: { capital: number; realized: number; unrealized: number; equity: number; invested: number; cash: number; since?: string };
+  pdt: { applies: boolean; used: number; limit: number };
   summary: { days: number; avg_pl: number; hit_rate: number; worst: number; best: number }; study: any;
 };
 export type Mood = "happy" | "neutral" | "worried" | "excited";

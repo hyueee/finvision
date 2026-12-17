@@ -5,7 +5,7 @@ Brokers (choose with FINVISION_BROKER = auto | moomoo | webull | alpaca | local)
           Paper stock and paper option accounts are separate; both are discovered automatically.
   webull  Webull OpenAPI sandbox (paper) host only; needs WEBULL_APP_KEY / WEBULL_APP_SECRET sandbox keys.
   alpaca  Alpaca paper endpoint (TradingClient(paper=True)); needs ALPACA_API_KEY / ALPACA_SECRET_KEY.
-  local   Built-in simulator on Yahoo prices (works with no account; fills at last price ± slippage).
+  local   Built-in simulator on Yahoo prices, $5,000 by default (fills at last price ± slippage).
 auto tries moomoo, then webull, then alpaca, then local.
 """
 from __future__ import annotations
@@ -167,7 +167,7 @@ class LocalBroker(Broker):
     SLIPPAGE_BPS = 3.0
     OPT_COMMISSION = 0.65  # per contract, like most US brokers
 
-    def __init__(self, starting_cash: float = 1_000_000.0, path: str | None = None):
+    def __init__(self, starting_cash: float = 5_000.0, path: str | None = None):
         self.path = path or os.path.join(LIVE_DIR, "local_account.json")
         self.lock = threading.Lock()
         self.state = self._load() or {"cash": starting_cash, "start": starting_cash, "positions": {}, "orders": []}
@@ -688,7 +688,7 @@ def get_broker(refresh: bool = False) -> Broker:
             elif name == "alpaca":
                 _BROKER = AlpacaBroker()
             else:
-                _BROKER = LocalBroker(float(os.environ.get("FINVISION_LOCAL_CASH", "1000000")))
+                _BROKER = LocalBroker(float(os.environ.get("FINVISION_LOCAL_CASH", "5000")))
             _LAST_ERR.pop(name, None)
             return _BROKER
         except Exception as e:

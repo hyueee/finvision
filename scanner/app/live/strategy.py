@@ -20,32 +20,35 @@ import pandas as pd
 
 # (min, max) for every tunable parameter: the tuner and the AI can never move outside these.
 BOUNDS = {
-    "risk_per_trade_pct": (0.1, 1.0),
-    "max_positions": (3, 15),
-    "max_position_pct": (3.0, 15.0),
-    "daily_loss_limit_pct": (0.5, 3.0),
+    "capital_usd": (1000.0, 10_000_000.0),
+    "risk_per_trade_pct": (0.1, 2.0),
+    "max_positions": (2, 15),
+    "max_position_pct": (3.0, 35.0),
+    "daily_loss_limit_pct": (0.5, 5.0),
     "orb_minutes": (5, 30),
     "rvol_min": (1.0, 3.0),
     "target_r": (1.0, 4.0),
     "stop_atr": (0.5, 3.0),
     "entry_until_min": (60, 330),
     "option_rvol": (1.5, 5.0),
-    "option_risk_pct": (0.1, 0.75),
+    "option_risk_pct": (0.1, 5.0),
     "option_take_profit_pct": (20, 150),
     "option_stop_pct": (20, 60),
     "swing_min_score": (60, 90),
-    "swing_risk_pct": (0.1, 1.0),
+    "swing_risk_pct": (0.1, 2.0),
     "swing_max_days": (3, 20),
 }
 
 
 @dataclass
 class Params:
-    daily_target_usd: float = 500.0      # what "a good day" means; the bot eases off once it's banked
-    risk_per_trade_pct: float = 0.35     # % of equity lost if an intraday stop is hit
-    max_positions: int = 10
-    max_position_pct: float = 10.0       # % of equity in any one name
-    daily_loss_limit_pct: float = 1.0    # stop opening trades (and flatten intraday) past this loss
+    capital_usd: float = 5000.0          # the bot's own budget, whatever the broker's paper balance is
+    daily_target_usd: float = 50.0       # what "a good day" means; the bot eases off once it's banked
+    risk_per_trade_pct: float = 1.0      # % of bot equity lost if an intraday stop is hit
+    max_positions: int = 4
+    max_position_pct: float = 25.0       # % of bot equity in any one name
+    daily_loss_limit_pct: float = 3.0    # stop opening trades (and flatten intraday) past this loss
+    pdt_guard: bool = True               # under $25k: max 3 day trades per 5 sessions (FINRA pattern-day-trader rule)
     orb_minutes: int = 15
     rvol_min: float = 1.5
     target_r: float = 2.0
@@ -53,14 +56,14 @@ class Params:
     entry_until_min: int = 240           # no new intraday entries after open + N minutes
     use_options: bool = True
     option_rvol: float = 2.5
-    option_risk_pct: float = 0.25        # % of equity in premium per option trade
+    option_risk_pct: float = 2.0         # % of bot equity in premium per option trade
     option_take_profit_pct: float = 60.0
     option_stop_pct: float = 35.0
     option_min_dte: int = 14
     option_max_dte: int = 45
     use_swing: bool = True
     swing_min_score: float = 72.0
-    swing_risk_pct: float = 0.5
+    swing_risk_pct: float = 1.0
     swing_max_days: int = 10
 
     @classmethod
@@ -160,14 +163,16 @@ def orb_signal(day: pd.DataFrame, baseline: np.ndarray, atr: float, p: Params, b
         if risk <= close * 0.002:
             return None
         return {"side": "LONG", "entry": close, "stop": stop, "target": close + p.target_r * risk, "rvol": rv,
-                "conviction": rv >= p.option_rvol, "bar_time": t.isoformat(), "or_high": or_hi, "or_low": or_lo}
+                "conviction": rv >= p.option_rvol, "bar_time": t.isoformat(), "or_high": or_hi, "or_low": or_lo,
+                "vwap": float(vw.iloc[-1]), "atr": atr, "stop_basis": "opening-range low" if stop == or_lo else f"{p.stop_atr:g}x ATR cap"}
     if close < or_lo and prev_close >= or_lo * 0.997 and close < float(vw.iloc[-1]) and spy_change_pct < 0:
         stop = min(or_hi, close + cap)
         risk = stop - close
         if risk <= close * 0.002:
             return None
         return {"side": "SHORT", "entry": close, "stop": stop, "target": close - p.target_r * risk, "rvol": rv,
-                "conviction": True, "bar_time": t.isoformat(), "or_high": or_hi, "or_low": or_lo}
+                "conviction": True, "bar_time": t.isoformat(), "or_high": or_hi, "or_low": or_lo,
+                "vwap": float(vw.iloc[-1]), "atr": atr, "stop_basis": "opening-range high" if stop == or_hi else f"{p.stop_atr:g}x ATR cap"}
     return None
 
 
@@ -180,8 +185,9 @@ def size_stock(equity: float, entry: float, stop: float, risk_pct: float, max_po
     return max(0, qty)
 
 
-def pick_option(chain: list[dict], spot: float, side: str, p: Params) -> dict | None:
-    """~0.6 delta: first in-the-money strike, liquid (bid>0, spread < 15% of mid, OI >= 100)."""
+def pick_option(chain: list[dict], spot: float, side: str, p: Params, budget: float | None = None) -> dict | None:
+    """Prefer ~0.6 delta (first in-the-money strike); with a small budget step toward at-the-money (max 5% OTM)
+    until one contract fits. Liquid only: bid>0, spread < 15% of mid, OI >= 100."""
     kind = "C" if side == "LONG" else "P"
     opts = [o for o in chain if o["type"] == kind and o["bid"] > 0 and o["ask"] > 0 and o["mid"] > 0.2
             and (o["ask"] - o["bid"]) / o["mid"] < 0.15 and o["oi"] >= 100 and p.option_min_dte <= o["dte"] <= p.option_max_dte]
@@ -189,16 +195,27 @@ def pick_option(chain: list[dict], spot: float, side: str, p: Params) -> dict | 
         return None
     if kind == "C":
         itm = sorted([o for o in opts if o["strike"] <= spot], key=lambda o: -o["strike"])
+        otm = sorted([o for o in opts if spot < o["strike"] <= spot * 1.05], key=lambda o: o["strike"])
     else:
         itm = sorted([o for o in opts if o["strike"] >= spot], key=lambda o: o["strike"])
-    return itm[0] if itm else None
+        otm = sorted([o for o in opts if spot * 0.95 <= o["strike"] < spot], key=lambda o: -o["strike"])
+    ladder = itm[:1] + otm
+    if budget is None:
+        return ladder[0] if ladder else None
+    for o in ladder:
+        if o["mid"] * 100 <= budget:
+            return o
+    return None
+
+
+def option_budget(equity: float, p: Params, cash: float) -> float:
+    return min(equity * p.option_risk_pct / 100, cash * 0.5)
 
 
 def size_option(equity: float, premium: float, p: Params, cash: float) -> int:
     if premium <= 0:
         return 0
-    budget = min(equity * p.option_risk_pct / 100, cash * 0.5)
-    return max(0, math.floor(budget / (premium * 100)))
+    return max(0, math.floor(option_budget(equity, p, cash) / (premium * 100)))
 
 
 # ── replay of the ORB playbook on intraday history (used by the study/tuner) ─────

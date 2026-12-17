@@ -24,7 +24,7 @@ def save_you(acct: dict, path: str | None = None) -> None:
     runner.save_account(acct, path or YOU_PATH)
 
 
-def reset_you(cash: float = 100_000.0, path: str | None = None) -> dict:
+def reset_you(cash: float = 5_000.0, path: str | None = None) -> dict:
     acct = engine.new_account(engine.BotConfig(starting_cash=cash), name="You")
     acct["created"] = date.today().isoformat()
     save_you(acct, path)

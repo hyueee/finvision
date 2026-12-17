@@ -23,7 +23,7 @@ export function Ops({ go, initial, reload }: { go: Go; initial?: string; reload:
   const [tier, setTier] = useState("ALL");
   const [role, setRole] = useState("ALL");
   const [q, setQ] = useState("");
-  const [view, setView] = useState<"cards" | "table">("cards");
+  const [view, setView] = useState<"cards" | "table">("table");
   const [limit, setLimit] = useState(48);
   const { celebrate, notify } = useEvents();
 

@@ -4,8 +4,8 @@ Tuning rules (to avoid curve-fitting to noise):
   * Replay the last ~55 sessions of 5-minute bars for the bot's watchlist with the live ORB rule.
   * Split by date: first 70% = train, last 30% = test. Candidates are nearby parameter sets (and any AI
     suggestion), all clamped to strategy.BOUNDS.
-  * A candidate replaces the current rules only if, on the TEST days, it makes at least 10% (and $50/day)
-    more than the current rules, with >= 20 test trades, positive train P/L, and a worst day no worse than
+  * A candidate replaces the current rules only if, on the TEST days, it makes at least 10%
+    more than the current rules (and at least 0.02% of equity per day), with >= 20 test trades, positive train P/L, and a worst day no worse than
     the daily loss limit. Every decision — adopted or not — is written to the tuning log.
   * Risk per trade can only step up 25% at a time, and only when the current rules are profitable out of sample.
 """
@@ -65,11 +65,11 @@ def evaluate(days, p: Params, train: set, test: set, equity: float) -> dict:
 def better(cand: dict, cur: dict, p: Params, equity: float) -> bool:
     ct, kt = cand["test"], cur["test"]
     gain = ct["per_day"] - kt["per_day"]
-    return (ct["trades"] >= 20 and cand["train"]["per_day"] > 0 and gain >= max(50.0, abs(kt["per_day"]) * 0.10)
+    return (ct["trades"] >= 20 and cand["train"]["per_day"] > 0 and gain >= max(equity * 0.0002, abs(kt["per_day"]) * 0.10)
             and ct["worst_day"] >= -equity * p.daily_loss_limit_pct / 100)
 
 
-def ai_review(bot, cur_eval: dict) -> dict | None:
+def ai_review(bot, cur_eval: dict, equity: float = 5000.0) -> dict | None:
     """Ask the configured AI for a short review and, optionally, parameter suggestions (JSON)."""
     try:
         from app.shared import ai
@@ -78,7 +78,8 @@ def ai_review(bot, cur_eval: dict) -> dict | None:
         journal = bot.state["journal"][-40:]
         hist = bot.state["history"][-20:]
         prompt = (
-            "You review a paper-trading bot (US stocks + options, opening-range breakout, swing). Be a sceptical risk manager.\n"
+            f"You review a paper-trading bot with a ${equity:,.0f} budget (US stocks + options, opening-range breakout, swing). "
+            "Be a sceptical risk manager; under $25k the pattern-day-trader rule allows 3 day trades per 5 sessions.\n"
             f"Daily target: ${bot.params.daily_target_usd:.0f}. Current parameters: {json.dumps(bot.state['params'])}\n"
             f"Allowed parameter ranges: {json.dumps(BOUNDS)}\n"
             f"Last sessions (P/L): {json.dumps(hist)}\nRecent closed trades: {json.dumps(journal)}\n"
@@ -95,9 +96,9 @@ def nightly_study(bot, symbols: list[str] | None = None, equity: float | None = 
     p = bot.params
     try:
         from app.live.brokers import get_broker
-        equity = equity or get_broker().account().equity
+        equity = equity or bot.books({x.symbol: x for x in get_broker().positions()})["equity"]
     except Exception:
-        equity = equity or 1_000_000.0
+        equity = equity or p.capital_usd
     symbols = symbols or bot.watchlist()[:30]
     bot.log("study", f"Studying {len(symbols)} names: replaying ~55 sessions of 5-minute bars…")
     intraday, dailies = _fetch(symbols)
@@ -114,7 +115,7 @@ def nightly_study(bot, symbols: list[str] | None = None, equity: float | None = 
         ev = evaluate(days, c, train, test, equity)
         if better(ev, best_eval, c, equity):
             best, best_eval, src = c, ev, "grid"
-    review = ai_review(bot, cur_eval)
+    review = ai_review(bot, cur_eval, equity)
     if review and isinstance(review.get("suggest"), dict) and review["suggest"]:
         sug = clamp(Params.from_dict({**p.to_dict(), **{k: v for k, v in review["suggest"].items() if k in BOUNDS}}))
         if sug.risk_per_trade_pct > p.risk_per_trade_pct * 1.25:

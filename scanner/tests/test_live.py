@@ -51,7 +51,7 @@ class ClockTests(unittest.TestCase):
 class RuleTests(unittest.TestCase):
     def test_params_clamped(self):
         p = S.Params.from_dict({"risk_per_trade_pct": 9, "max_positions": 99, "rvol_min": 0.1})
-        self.assertEqual(p.risk_per_trade_pct, 1.0)
+        self.assertEqual(p.risk_per_trade_pct, 2.0)
         self.assertEqual(p.max_positions, 15)
         self.assertEqual(p.rvol_min, 1.0)
 
@@ -85,7 +85,16 @@ class RuleTests(unittest.TestCase):
         q = S.size_stock(1_000_000, 100, 98, 0.35, 10, 1_000_000)
         self.assertEqual(q, 1000)  # min(3500/2=1750, 10% cap = 1000)
         self.assertEqual(S.size_stock(1_000_000, 100, 100, 0.35, 10, 1e6), 0)
-        self.assertEqual(S.size_option(1_000_000, 5.0, S.Params(), 1e6), 5)  # $2,500 budget / $500 per contract
+        self.assertEqual(S.size_option(1_000_000, 5.0, S.Params(risk_per_trade_pct=0.35, option_risk_pct=0.25), 1e6), 5)  # $2,500 / $500
+        self.assertEqual(S.size_option(5_000, 0.8, S.Params(), 5_000), 1)  # $100 budget buys one $80 contract
+
+    def test_small_budget_steps_toward_cheaper_strikes(self):
+        chain = [{"type": "C", "strike": k, "bid": m - 0.05, "ask": m + 0.05, "mid": m, "oi": 500, "dte": 30, "code": f"X{k}"}
+                 for k, m in ((95, 7.0), (100, 3.5), (103, 1.0), (110, 0.3))]
+        p = S.Params()
+        self.assertEqual(S.pick_option(chain, 100.5, "LONG", p)["strike"], 100)            # ~0.6 delta first
+        self.assertEqual(S.pick_option(chain, 100.5, "LONG", p, budget=150)["strike"], 103)  # cheaper, still within 5%
+        self.assertIsNone(S.pick_option(chain, 100.5, "LONG", p, budget=20))                # nothing affordable near the money
 
 
 class PaperOnlyTests(unittest.TestCase):
@@ -226,25 +235,43 @@ class BotTests(unittest.TestCase):
         self.assertEqual(self.fb.fills[-1][0], "SELL")
         self.assertIn("stop", self.fb.fills[-1][3])
         self.assertEqual(self.bot.state["journal"][-1]["playbook"], "ORB")
+        buy = [l for l in self.bot.state["log"] if l["kind"] == "buy"][-1]
+        self.assertIn("first-15-minute range", buy["why"][0])     # reason recorded
+        self.assertIn("intent", buy["plan"])                        # plan recorded
+        self.assertLessEqual(buy["plan"]["position_usd"], 5000 * 0.25 + 1)  # sized from the $5k budget, not the broker's $1M
+        sell = [l for l in self.bot.state["log"] if l["kind"] == "sell"][-1]
+        self.assertIn("setup failed", sell["why"][0])
+
+    def test_pdt_guard_blocks_fourth_day_trade(self):
+        d = self.B.clock.trade_date()
+        self.bot.state["journal"] = [{"time": f"{d} 11:0{i}:00", "opened": f"{d} 10:0{i}:00", "playbook": "ORB", "pnl": 1} for i in range(3)]
+        self.assertEqual(self.bot.day_trades_last5(), 3)
+        self.assertTrue(self.bot.pdt_blocked(self.bot.params, 5000))
+        self.assertFalse(self.bot.pdt_blocked(self.bot.params, 30000))  # rule only applies under $25k
+        self.bot.state["journal"][0]["playbook"] = "SWING"
+        self.assertFalse(self.bot.pdt_blocked(self.bot.params, 5000))
 
     def test_daily_loss_limit_halts_and_flattens(self):
-        self.bot.state["day"] = {"date": self.B.clock.trade_date(), "start_equity": 1_000_000, "halted": False, "protect": False,
+        self.bot.state["day"] = {"date": self.B.clock.trade_date(), "start_equity": 5_000, "halted": False, "protect": False,
                                  "swing_done": True, "trades": 0, "wins": 0, "realized": 0}
-        self.fb.buy("ABC", 1000, 100.0)
+        self.fb.buy("ABC", 10, 100.0)
         self.bot.state["managed"]["ABC"] = {"playbook": "ORB", "kind": "stock", "entry": 100, "stop": 50, "target": 200, "ts": 0}
-        self.fb.px["ABC"] = 85.0  # -$15k = -1.5% > 1% limit
+        self.fb.px["ABC"] = 84.0  # -$160 on a $5k budget = -3.2% > 3% limit
         with mock.patch.object(self.bot, "_scan_intraday") as scan:
             self.bot.tick()
             scan.assert_not_called()
         self.assertTrue(self.bot.state["day"]["halted"])
         self.assertNotIn("ABC", self.fb.pos)
+        self.assertAlmostEqual(self.bot.state["books"]["realized"], -160.0)
+        risk_log = [l for l in self.bot.state["log"] if l["kind"] == "risk"][-1]
+        self.assertTrue(risk_log["why"])
 
     def test_target_switches_to_protect_mode(self):
-        self.bot.state["day"] = {"date": self.B.clock.trade_date(), "start_equity": 1_000_000, "halted": False, "protect": False,
+        self.bot.state["day"] = {"date": self.B.clock.trade_date(), "start_equity": 5_000, "halted": False, "protect": False,
                                  "swing_done": True, "trades": 0, "wins": 0, "realized": 0}
-        self.fb.buy("ABC", 1000, 100.0)
+        self.fb.buy("ABC", 10, 100.0)
         self.bot.state["managed"]["ABC"] = {"playbook": "ORB", "kind": "stock", "entry": 100, "stop": 95, "target": 200, "ts": 0}
-        self.fb.px["ABC"] = 100.6  # +$600
+        self.fb.px["ABC"] = 106.0  # +$60 >= $50 target
         with mock.patch.object(self.bot, "_scan_intraday") as scan:
             self.bot.tick()
             scan.assert_not_called()
@@ -252,19 +279,39 @@ class BotTests(unittest.TestCase):
         self.assertEqual(self.bot.state["managed"]["ABC"]["stop"], 100)  # breakeven
 
 
+class CapitalTests(unittest.TestCase):
+    def test_upgrade_from_large_account_resets_to_5k(self):
+        from app.live import bot as B
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "bot.json")
+            with open(path, "w") as fh:
+                fh.write('{"params": {"risk_per_trade_pct": 0.35, "daily_target_usd": 500}}')
+            bot = B.LiveBot(path=path)
+            self.assertEqual(bot.params.capital_usd, 5000)
+            self.assertEqual(bot.params.risk_per_trade_pct, 1.0)
+            self.assertEqual(bot.params.daily_target_usd, 500)  # your target is kept
+            self.assertTrue(bot.state.get("needs_capital_reset"))
+            lb = LocalBroker(1_000_000, path=os.path.join(d, "acct.json"))
+            with mock.patch.object(B, "get_broker", return_value=lb):
+                bot.set_capital(5000)
+            self.assertEqual(lb.state["cash"], 5000)
+            self.assertEqual(bot.books()["equity"], 5000)
+
+
 class StudyTests(unittest.TestCase):
     def test_tuner_only_adopts_out_of_sample_improvement(self):
         from app.live import study
-        cur = {"train": {"per_day": 100, "trades": 50, "worst_day": -500}, "test": {"per_day": 100, "trades": 30, "worst_day": -500}}
+        e = 5000.0  # $5k budget, 3% daily loss limit = $150
+        cur = {"train": {"per_day": 10, "trades": 50, "worst_day": -60}, "test": {"per_day": 10, "trades": 30, "worst_day": -60}}
         p = S.Params()
-        good = {"train": {"per_day": 150, "trades": 50, "worst_day": -400}, "test": {"per_day": 200, "trades": 30, "worst_day": -400}}
-        tiny = {"train": {"per_day": 150, "trades": 50, "worst_day": -400}, "test": {"per_day": 120, "trades": 30, "worst_day": -400}}
-        overfit = {"train": {"per_day": 900, "trades": 50, "worst_day": -400}, "test": {"per_day": 300, "trades": 8, "worst_day": -400}}
-        risky = {"train": {"per_day": 150, "trades": 50, "worst_day": -400}, "test": {"per_day": 400, "trades": 30, "worst_day": -20_000}}
-        self.assertTrue(study.better(good, cur, p, 1e6))
-        self.assertFalse(study.better(tiny, cur, p, 1e6))
-        self.assertFalse(study.better(overfit, cur, p, 1e6))
-        self.assertFalse(study.better(risky, cur, p, 1e6))
+        good = {"train": {"per_day": 15, "trades": 50, "worst_day": -50}, "test": {"per_day": 20, "trades": 30, "worst_day": -50}}
+        tiny = {"train": {"per_day": 15, "trades": 50, "worst_day": -50}, "test": {"per_day": 10.5, "trades": 30, "worst_day": -50}}
+        overfit = {"train": {"per_day": 90, "trades": 50, "worst_day": -50}, "test": {"per_day": 30, "trades": 8, "worst_day": -50}}
+        risky = {"train": {"per_day": 15, "trades": 50, "worst_day": -50}, "test": {"per_day": 40, "trades": 30, "worst_day": -200}}
+        self.assertTrue(study.better(good, cur, p, e))
+        self.assertFalse(study.better(tiny, cur, p, e))
+        self.assertFalse(study.better(overfit, cur, p, e))
+        self.assertFalse(study.better(risky, cur, p, e))
         for c in study.candidates(p):
             for k, (lo, hi) in S.BOUNDS.items():
                 self.assertTrue(lo <= getattr(c, k) <= hi)

@@ -14,7 +14,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [big, setBig] = useState<GameEvent | null>(null);
 
-  const push = useCallback((text: string, icon = "+XP") => {
+  const push = useCallback((text: string, icon = "INFO") => {
     const id = ++seq;
     setToasts((t) => [...t, { id, text, icon }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3800);
@@ -22,10 +22,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
 
   const celebrate = useCallback((ev: GameEvent[] | undefined) => {
     if (!ev?.length) return;
-    for (const e of ev) {
-      if (e.kind === "achievement" || e.kind === "level_up") setBig(e);
-      else push(e.text, e.kind === "quest" ? "OBJ" : "+XP");
-    }
+    void ev; // game events (XP, levels, achievements) are no longer shown
   }, [push]);
 
   return (

@@ -198,6 +198,8 @@ def desk_params(body: dict):
     old = bot.state["params"]
     new = Params.from_dict({**old, **{k: v for k, v in body.items() if k in old}}).to_dict()
     changes = {k: [old[k], new[k]] for k in new if old.get(k) != new[k]}
+    if "capital_usd" in changes:
+        bot.set_capital(new["capital_usd"])
     bot.state["params"] = new
     if changes:
         bot.log("tune", "You changed: " + ", ".join(f"{k} {a}→{b}" for k, (a, b) in changes.items()))

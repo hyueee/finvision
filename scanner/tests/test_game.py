@@ -72,7 +72,7 @@ class GameTests(unittest.TestCase):
 
 class ManualAccountTests(unittest.TestCase):
     def setUp(self):
-        self.acct = engine.new_account(engine.BotConfig(slippage_bps=0, commission_per_trade=0))
+        self.acct = engine.new_account(engine.BotConfig(starting_cash=100_000, slippage_bps=0, commission_per_trade=0))
         self.acct["created"] = "2026-12-01"
 
     def test_buy_average_and_sell(self):

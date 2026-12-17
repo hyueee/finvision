@@ -29,7 +29,7 @@ ENTRY_SETUPS = {"BREAKOUT", "PULLBACK", "TREND_CONTINUATION", "MOMENTUM"}
 
 @dataclass
 class BotConfig:
-    starting_cash: float = 100_000.0
+    starting_cash: float = 5_000.0
     risk_pct: float = 1.0
     max_positions: int = 8
     max_new_per_day: int = 3

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Go } from "../App";
-import { api, fmtMoney, waitJob, type Desk as DeskT } from "../api";
-import { AriaSays } from "../components/Aria";
+import { Fragment, useState as useS } from "react";
+import { api, fmtMoney, waitJob, type Desk as DeskT, type LogEntry } from "../api";
 import { useEvents } from "../components/Events";
 import { LiveChart } from "../components/LiveChart";
 import { Panel, Progress, Stat } from "../components/ui";
@@ -13,15 +13,51 @@ const STATUS: Record<string, [string, string]> = {
 const BROKER: Record<string, string> = { moomoo: "Moomoo paper account", webull: "Webull paper (sandbox)", alpaca: "Alpaca paper account", local: "Built-in simulator (Yahoo prices)" };
 
 const EDITABLE: [string, string, number, number, number][] = [
-  ["daily_target_usd", "Daily target ($)", 50, 10000, 50],
-  ["risk_per_trade_pct", "Risk per intraday trade (% equity)", 0.1, 1, 0.05],
-  ["daily_loss_limit_pct", "Daily loss limit (% equity)", 0.5, 3, 0.1],
-  ["max_positions", "Max open positions", 3, 15, 1],
-  ["rvol_min", "Min relative volume (×)", 1, 3, 0.05],
+  ["capital_usd", "Starting capital ($) · changing it restarts the books", 1000, 10000000, 500],
+  ["daily_target_usd", "Daily profit target ($)", 5, 100000, 5],
+  ["risk_per_trade_pct", "Risk per day trade (% of equity)", 0.1, 2, 0.05],
+  ["daily_loss_limit_pct", "Daily loss limit (% of equity)", 0.5, 5, 0.1],
+  ["max_positions", "Max open positions", 2, 15, 1],
+  ["max_position_pct", "Max position size (% of equity)", 3, 35, 1],
+  ["rvol_min", "Min relative volume (x)", 1, 3, 0.05],
   ["target_r", "Profit target (R multiple)", 1, 4, 0.25],
-  ["option_risk_pct", "Premium per option trade (% equity)", 0.1, 0.75, 0.05],
+  ["option_risk_pct", "Premium per option trade (% of equity)", 0.1, 5, 0.1],
   ["swing_min_score", "Swing entry min score", 60, 90, 1],
 ];
+
+const PLAN_LABEL: Record<string, string> = { shares: "Shares", contracts: "Contracts", instrument: "Contract", entry: "Entry", premium: "Premium",
+  stop: "Stop", stop_basis: "Stop basis", target: "Target", take_profit: "Take profit", risk_usd: "Risk", max_loss: "Max loss", reward_usd: "Reward",
+  cost: "Cost", position_usd: "Position", exit: "Exit rule" };
+
+function PlanGrid({ plan }: { plan: Record<string, any> }) {
+  return (
+    <div className="plan">
+      {Object.entries(plan).filter(([k]) => k !== "intent" && PLAN_LABEL[k]).map(([k, v]) => (
+        <div key={k}><span>{PLAN_LABEL[k]}</span> {typeof v === "number" ? (/usd|cost|loss/.test(k) ? fmtMoney(v) : v) : String(v)}</div>
+      ))}
+    </div>
+  );
+}
+
+function LogLine({ l, onSymbol }: { l: LogEntry; onSymbol: (s: string) => void }) {
+  const [open, setOpen] = useS(l.kind === "buy" || l.kind === "sell");
+  const more = !!(l.why?.length || l.plan);
+  return (
+    <div className="logline">
+      <div className="head" onClick={() => { if (more) setOpen(!open); if (l.symbol) onSymbol(l.symbol); }}>
+        <span className="mono faint">{l.time.slice(11, 16)}</span><span className={`lk ${l.kind}`}>{l.kind.toUpperCase()}</span>
+        <span style={{ flex: 1 }}>{l.text}</span>{more && <span className="faint">{open ? "▾" : "▸"}</span>}
+      </div>
+      {open && more && (
+        <div className="why">
+          {l.plan?.intent && <div style={{ marginBottom: 4 }}><b>Intention:</b> {l.plan.intent}</div>}
+          {l.why?.length ? <ul>{l.why.map((w, i) => <li key={i}>{w}</li>)}</ul> : null}
+          {l.plan && <PlanGrid plan={l.plan} />}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function PLBars({ hist, target }: { hist: DeskT["history"]; target: number }) {
   const data = hist.slice(-30);
@@ -51,6 +87,8 @@ export function Desk({ go }: { go: Go }) {
   const [d, setD] = useState<DeskT | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [focus, setFocus] = useState<string>("SPY");
+  const [showSkips, setShowSkips] = useState(false);
+  const [openPos, setOpenPos] = useState<string | null>(null);
   const [edit, setEdit] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [study, setStudy] = useState<{ p: number; label: string } | null>(null);
@@ -65,6 +103,9 @@ export function Desk({ go }: { go: Go }) {
   const [stLabel, stColor] = STATUS[d.status] ?? STATUS.idle;
   const focusPos = d.positions.find((x) => x.underlying === focus && x.kind === "stock");
   const winRate = day.trades ? Math.round(((day.wins ?? 0) / day.trades) * 100) : null;
+  const bk = d.books;
+  const eq = bk?.equity ?? 0;
+  const totalPl = bk ? bk.equity - bk.capital : 0;
 
   const act = async (k: string, fn: () => Promise<any>) => { setBusy(k); try { const r = await fn(); if (r && r.broker) setD(r); } catch (e: any) { notify(e.message, "ERR"); } setBusy(null); };
   const runStudy = async () => {
@@ -76,22 +117,32 @@ export function Desk({ go }: { go: Go }) {
 
   return (
     <>
-      <Panel title="AI Trading Desk" idx="PAPER" className="hot"
+      <Panel title="AI Trading Desk · paper account" className="hot"
         right={<span className="mono" style={{ color: stColor, fontSize: ".78rem" }}>● {stLabel}</span>}>
         <div className="grid g4" style={{ marginBottom: 14 }}>
-          <Stat k="Today's P/L" v={fmtMoney(pl, true)} cls={pl >= 0 ? "up" : "down"} sub={`target ${fmtMoney(target)}`} />
-          <Stat k="Equity" v={d.account.equity != null ? fmtMoney(d.account.equity) : "—"} sub={`cash ${d.account.cash != null ? fmtMoney(d.account.cash) : "—"}`} />
-          <Stat k="Trades today" v={day.trades ?? 0} sub={winRate != null ? `${winRate}% winners` : "no closed trades"} />
-          <Stat k="20-session avg" v={fmtMoney(d.summary.avg_pl, true)} cls={d.summary.avg_pl >= 0 ? "up" : "down"}
-            sub={d.summary.days ? `target hit ${d.summary.hit_rate}% of days · worst ${fmtMoney(d.summary.worst, true)}` : "builds after the first close"} />
+          <Stat k="P/L today" v={fmtMoney(pl, true)} cls={pl >= 0 ? "up" : "down"}
+            sub={`target ${fmtMoney(target)} = ${eq ? ((target / eq) * 100).toFixed(1) : "—"}% of equity`} />
+          <Stat k="Bot equity" v={fmtMoney(eq)} sub={`capital ${fmtMoney(bk?.capital ?? 0)} · total P/L ${fmtMoney(totalPl, true)}`} />
+          <Stat k="Trades today" v={day.trades ?? 0} sub={winRate != null ? `${winRate}% winners` : "no closed trades yet"} />
+          <Stat k={d.pdt?.applies ? "Day trades (5 sessions)" : "20-session average"}
+            v={d.pdt?.applies ? `${d.pdt.used} / ${d.pdt.limit}` : fmtMoney(d.summary.avg_pl, true)}
+            cls={d.pdt?.applies ? (d.pdt.used >= d.pdt.limit ? "down" : "") : d.summary.avg_pl >= 0 ? "up" : "down"}
+            sub={d.pdt?.applies ? "PDT rule: accounts under $25k get 3" : d.summary.days ? `target hit ${d.summary.hit_rate}% of days` : "builds after the first close"} />
         </div>
+        {eq > 0 && target / eq > 0.02 && (
+          <div className="err" style={{ fontSize: ".8rem", marginBottom: 10 }}>
+            A {((target / eq) * 100).toFixed(1)}%-a-day target is far above what disciplined strategies sustain (typically 0.1-1% on good days, with losing days in between).
+            The bot won't take extra risk to chase it; it only stops opening day trades once the target is reached.
+          </div>
+        )}
         <Progress value={Math.max(0, Math.min(1, pl / target))} label={`${fmtMoney(Math.max(0, pl))} of ${fmtMoney(target)} daily target${day.protect ? " · target banked: protect mode" : ""}${day.halted ? " · loss limit hit: halted for today" : ""}`} />
         <div className="row" style={{ marginTop: 14 }}>
           <button className={`btn ${d.enabled ? "" : "primary"}`} disabled={busy === "t"} onClick={() => act("t", () => api.deskToggle(!d.enabled))}>{d.enabled ? "Pause bot" : "Resume bot"}</button>
           <button className="btn danger" disabled={busy === "f" || !d.positions.some((x) => x.playbook !== "manual")}
             onClick={() => window.confirm("Close every position the bot opened (paper account)?") && act("f", api.deskFlatten)}>Close bot positions</button>
           <button className="btn" disabled={!!study} onClick={runStudy}>{study ? "Studying…" : "Run study now"}</button>
-          <span className="tag">{BROKER[d.broker.name] ?? d.broker.name} · PAPER ONLY</span>
+          <span className="tag">{BROKER[d.broker.name] ?? d.broker.name} · paper only</span>
+          {d.broker.name !== "local" && d.account.equity != null && <span className="tag">broker paper balance {fmtMoney(d.account.equity)} · bot uses {fmtMoney(bk?.capital ?? 0)}</span>}
           {d.broker.quotes && <span className="tag">quotes: {d.broker.quotes}</span>}
           <span className="muted mono" style={{ marginLeft: "auto", fontSize: ".72rem" }}>NY {d.session.ny_time} · {d.session.label}{d.session.state !== "OPEN" && d.session.hours_to_open != null ? ` · opens in ${d.session.hours_to_open}h` : ""}{d.session.minutes_to_close != null ? ` · ${d.session.minutes_to_close} min to close` : ""}</span>
         </div>
@@ -100,9 +151,8 @@ export function Desk({ go }: { go: Go }) {
       </Panel>
 
       {d.broker.name === "local" && (
-        <Panel title="Connect a paper broker" idx="SETUP">
-          <AriaSays mood="neutral" size={52} label="BROKER"
-            text="Right now I trade in the built-in simulator using live Yahoo prices. To trade your Moomoo paper account instead, install moomoo OpenD, log in with your Moomoo ID, and restart FinVision. No trade password is needed for paper." />
+        <Panel title="Connect a broker paper account">
+          <div className="sub">The bot is trading the built-in simulator with live Yahoo prices and simulated fills. For realistic fills, connect a broker's paper account:</div>
           <ol className="sub" style={{ marginTop: 10 }}>
             <li>Download <b>moomoo OpenD</b> for Windows from openapi.moomoo.com (Download → OpenD).</li>
             <li>Start it and log in with your Moomoo ID. Leave the port at <span className="mono">11111</span>.</li>
@@ -120,13 +170,10 @@ export function Desk({ go }: { go: Go }) {
           <LiveChart symbol={focus} height={360} defaultTf="5m" compact
             levels={focusPos ? [{ price: focusPos.avg_cost, color: "#3be8ff", title: "entry" }, { price: focusPos.stop ?? 0, color: "#ff4d6a", title: "stop" }, { price: focusPos.target ?? 0, color: "#2ee59d", title: "target" }] : []} />
         </Panel>
-        <Panel title="Bot activity" idx="LOG">
-          <div style={{ maxHeight: 400, overflowY: "auto" }}>
-            {d.log.length ? d.log.map((l, i) => (
-              <div key={i} className="logline" onClick={() => l.symbol && setFocus(l.symbol)} style={{ cursor: l.symbol ? "pointer" : "default" }}>
-                <span className="mono faint">{l.time.slice(11, 16)}</span> <span className={`lk ${l.kind}`}>{l.kind.toUpperCase()}</span> <span>{l.text}</span>
-              </div>
-            )) : <div className="muted">Nothing yet. The bot logs every decision here.</div>}
+        <Panel title="Decision log" right={<label className="muted" style={{ cursor: "pointer" }}><input type="checkbox" checked={showSkips} onChange={(e) => setShowSkips(e.target.checked)} /> show skipped signals</label>}>
+          <div style={{ maxHeight: 460, overflowY: "auto" }}>
+            {d.log.length ? d.log.filter((l) => showSkips || l.kind !== "skip").map((l, i) => <LogLine key={`${l.time}${i}`} l={l} onSymbol={setFocus} />)
+              : <div className="muted">Nothing yet. Every buy, sell, skip and rule change is explained here.</div>}
           </div>
         </Panel>
       </div>
@@ -135,14 +182,24 @@ export function Desk({ go }: { go: Go }) {
         {d.positions.length ? (
           <div style={{ overflowX: "auto" }}>
             <table className="data">
-              <thead><tr><th>SYMBOL</th><th>TYPE</th><th>PLAYBOOK</th><th>QTY</th><th>AVG COST</th><th>LAST</th><th>P/L</th><th>P/L %</th><th>STOP</th><th>TARGET</th></tr></thead>
+              <thead><tr><th>Symbol</th><th>Type</th><th>Strategy</th><th>Qty</th><th>Avg cost</th><th>Last</th><th>P/L</th><th>P/L %</th><th>Stop</th><th>Target</th><th>Plan</th></tr></thead>
               <tbody>{d.positions.map((x) => (
-                <tr key={x.symbol} onClick={() => setFocus(x.underlying)}>
-                  <td style={{ color: "#fff", fontWeight: 600 }}>{x.symbol}</td><td>{x.kind}</td><td>{x.playbook}</td><td>{x.qty}</td>
-                  <td>{x.avg_cost.toFixed(2)}</td><td>{x.price.toFixed(2)}</td>
-                  <td className={x.unrealized >= 0 ? "up" : "down"}>{fmtMoney(x.unrealized, true)}</td><td className={x.unrealized_pct >= 0 ? "up" : "down"}>{x.unrealized_pct.toFixed(2)}%</td>
-                  <td>{x.stop ? x.stop.toFixed(2) : "—"}</td><td>{x.target ? x.target.toFixed(2) : "—"}</td>
-                </tr>))}</tbody>
+                <Fragment key={x.symbol}>
+                  <tr onClick={() => { setFocus(x.underlying); setOpenPos(openPos === x.symbol ? null : x.symbol); }}>
+                    <td style={{ color: "#fff", fontWeight: 600 }}>{x.symbol}</td><td>{x.kind}</td><td>{x.playbook}</td><td>{x.qty}</td>
+                    <td>{x.avg_cost.toFixed(2)}</td><td>{x.price.toFixed(2)}</td>
+                    <td className={x.unrealized >= 0 ? "up" : "down"}>{fmtMoney(x.unrealized, true)}</td><td className={x.unrealized_pct >= 0 ? "up" : "down"}>{x.unrealized_pct.toFixed(2)}%</td>
+                    <td>{x.stop ? x.stop.toFixed(2) : "—"}</td><td>{x.target ? x.target.toFixed(2) : "—"}</td>
+                    <td className="muted" style={{ fontFamily: "var(--f-sans)" }}>{openPos === x.symbol ? "▾" : "▸"} why</td>
+                  </tr>
+                  {openPos === x.symbol && (
+                    <tr><td colSpan={11} style={{ whiteSpace: "normal", fontFamily: "var(--f-sans)", background: "var(--bg-2)" }}>
+                      <div><b>Intention:</b> {x.intent}</div>
+                      {x.why?.length ? <ul style={{ margin: "6px 0", paddingLeft: 18 }}>{x.why.map((w, i) => <li key={i}>{w}</li>)}</ul> : null}
+                      {x.plan && <PlanGrid plan={x.plan} />}
+                    </td></tr>
+                  )}
+                </Fragment>))}</tbody>
             </table>
           </div>
         ) : <div className="muted">Flat. {d.session.state === "OPEN" ? "Watching the opening range and the liquid watchlist for setups." : "The bot trades during US market hours (9:30–16:00 New York)."}</div>}
@@ -153,9 +210,12 @@ export function Desk({ go }: { go: Go }) {
         <Panel title="Recent closed trades" idx="JOURNAL">
           <div style={{ maxHeight: 220, overflowY: "auto" }}>
             {d.journal.length ? d.journal.map((t, i) => (
-              <div key={i} className="kv" style={{ cursor: "pointer" }} onClick={() => setFocus(t.underlying)}>
-                <span><span className="mono faint">{String(t.time).slice(5, 16)}</span> <b className="mono" style={{ color: "#fff" }}>{t.symbol}</b> <span className="muted">{t.playbook} · {t.reason}</span></span>
-                <b className={t.pnl >= 0 ? "up" : "down"}>{fmtMoney(t.pnl, true)}</b>
+              <div key={i} className="kv" style={{ cursor: "pointer", flexDirection: "column", gap: 2 }} onClick={() => setFocus(t.underlying)}>
+                <div className="row between">
+                  <span><span className="mono faint">{String(t.time).slice(5, 16)}</span> <b className="mono" style={{ color: "#fff" }}>{t.symbol}</b> <span className="muted">{t.playbook} · {t.reason}</span></span>
+                  <b className={t.pnl >= 0 ? "up" : "down"}>{fmtMoney(t.pnl, true)}{t.r != null ? ` (${t.r > 0 ? "+" : ""}${t.r}R)` : ""}</b>
+                </div>
+                {t.why && <div className="muted" style={{ fontSize: ".76rem" }}>{t.why}</div>}
               </div>)) : <div className="muted">No closed trades yet.</div>}
           </div>
         </Panel>
@@ -163,7 +223,10 @@ export function Desk({ go }: { go: Go }) {
 
       <div className="grid g2">
         <Panel title="Trading rules" idx="RULES" right={<button className="btn sm primary" disabled={!Object.keys(edit).length || busy === "p"}
-          onClick={() => act("p", async () => { const r = await api.deskParams(edit); setEdit({}); notify("Rules saved", "BOT"); return r; })}>Save</button>}>
+          onClick={() => {
+            if (edit.capital_usd != null && edit.capital_usd !== p.capital_usd && !window.confirm(`Restart the bot's books with ${fmtMoney(edit.capital_usd)}? Open bot positions in the built-in simulator are cleared.`)) return;
+            act("p", async () => { const r = await api.deskParams(edit); setEdit({}); notify("Rules saved", "BOT"); return r; });
+          }}>Save</button>}>
           {EDITABLE.map(([k, label, min, max, step]) => (
             <div key={k} className="kv" style={{ alignItems: "center" }}>
               <span className="sub">{label}</span>
@@ -172,8 +235,8 @@ export function Desk({ go }: { go: Go }) {
             </div>
           ))}
           <div className="muted" style={{ marginTop: 10 }}>
-            Playbooks: <b>ORB</b> opening-range breakout on 5-min bars (calls when volume is extreme), <b>FADE</b> breakdowns via puts when SPY is red,
-            <b> SWING</b> top Swing-scan names. Intraday trades are closed before the bell.
+            Strategies: <b>ORB</b> opening-range breakout on 5-minute bars (a call instead of shares when volume is extreme), <b>FADE</b> breakdowns via puts when SPY is red,
+            <b> SWING</b> top Swing-scanner names held up to {p.swing_max_days} sessions. Day trades are closed before the bell.
           </div>
         </Panel>
         <Panel title="Self-tuning log" idx="STUDY">

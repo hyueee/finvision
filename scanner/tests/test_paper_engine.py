@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from app.paper import engine, runner  # noqa: E402
 from app.shared.parallel import clear_cache  # noqa: E402
 
-NO_COST = engine.BotConfig(slippage_bps=0, commission_per_trade=0)
+NO_COST = engine.BotConfig(starting_cash=100_000, slippage_bps=0, commission_per_trade=0)
 
 
 def row(sym="AAA", score=70, close=100.0, atr=2.0, rsi=55, setup="BREAKOUT", rs=80, dte=None):
@@ -32,7 +32,7 @@ def opened(cfg=NO_COST, **kw):
 
 class FilterTests(unittest.TestCase):
     def test_filters(self):
-        acct = engine.new_account()
+        acct = engine.new_account(engine.BotConfig(starting_cash=100_000))
         rows = [row("OK"), row("LOW", score=50), row("HOT", rsi=80), row("WEAK", rs=20),
                 row("EARN", dte=2), row("BAD", setup="REVERSAL_WATCH"), {**row("RISK"), "risk_severity": "HIGH"},
                 row("NOATR", atr=None), row("BEST", score=90)]
@@ -54,7 +54,7 @@ class SizingTests(unittest.TestCase):
         self.assertEqual(acct["positions"]["AAA"]["qty"], 50)
 
     def test_limits_positions_and_cash_buffer(self):
-        cfg = engine.BotConfig(slippage_bps=0, commission_per_trade=0, max_new_per_day=10, max_positions=8)
+        cfg = engine.BotConfig(starting_cash=100_000, slippage_bps=0, commission_per_trade=0, max_new_per_day=10, max_positions=8)
         acct = engine.new_account(cfg)
         rows = [row(f"S{i}", score=90 - i) for i in range(12)]
         engine.process_entries(acct, "d0", engine.pick_candidates(rows, acct), {f"S{i}": 100.0 for i in range(12)})
@@ -93,7 +93,7 @@ class ExitTests(unittest.TestCase):
         self.assertGreater(t["pnl"], 0)
 
     def test_time_and_score_exits(self):
-        acct = opened(cfg=engine.BotConfig(slippage_bps=0, commission_per_trade=0, max_hold_days=2))
+        acct = opened(cfg=engine.BotConfig(starting_cash=100_000, slippage_bps=0, commission_per_trade=0, max_hold_days=2))
         engine.process_exits(acct, "d1", {"AAA": bar(100, 101, 99, 100)})
         engine.process_exits(acct, "d2", {"AAA": bar(100, 101, 99, 100)})
         self.assertTrue(acct["trades"][0]["exit_reason"].startswith("time stop"))
@@ -102,7 +102,7 @@ class ExitTests(unittest.TestCase):
         self.assertTrue(acct["trades"][0]["exit_reason"].startswith("score fell"))
 
     def test_costs_reduce_pnl(self):
-        cfg = engine.BotConfig(slippage_bps=10, commission_per_trade=1)
+        cfg = engine.BotConfig(starting_cash=100_000, slippage_bps=10, commission_per_trade=1)
         acct = opened(cfg=cfg)
         engine.process_exits(acct, "d1", {"AAA": bar(100, 100.5, 99.5, 100)}, {"AAA": 30})
         self.assertLess(acct["trades"][0]["pnl"], 0)  # flat price, costs only
