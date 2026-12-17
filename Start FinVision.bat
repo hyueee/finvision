@@ -45,6 +45,18 @@ if errorlevel 1 (
   copy /y "scanner\requirements.txt" ".venv\requirements.installed.txt" >nul
 )
 
+rem Broker SDKs (Moomoo, Webull, Alpaca) are optional: a failure here never stops FinVision
+fc /b "scanner\requirements-brokers.txt" ".venv\brokers.installed.txt" >nul 2>&1
+if errorlevel 1 (
+  echo Installing broker packages for paper trading...
+  python -m pip install -r "scanner\requirements-brokers.txt"
+  if errorlevel 1 (
+    echo A broker package failed to install. The AI desk will use the built-in simulator.
+  ) else (
+    copy /y "scanner\requirements-brokers.txt" ".venv\brokers.installed.txt" >nul
+  )
+)
+
 echo.
 echo FinVision OPS is starting at http://localhost:8600
 echo Classic tools run in the background at http://localhost:8501

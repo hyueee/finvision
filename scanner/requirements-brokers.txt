@@ -1,0 +1,4 @@
+# Optional paper-trading broker SDKs (FinVision still runs on the built-in simulator if one fails to install)
+moomoo-api>=9.0
+alpaca-py>=0.30.0
+webull-openapi-python-sdk>=3.0

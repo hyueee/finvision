@@ -10,7 +10,7 @@ const STATUS: Record<string, [string, string]> = {
   trading: ["TRADING", "#2ee59d"], sleeping: ["SLEEPING · market closed", "#7b8794"], studying: ["STUDYING · after-hours review", "#c77dff"],
   paused: ["PAUSED", "#ffb547"], idle: ["STARTING", "#7b8794"],
 };
-const BROKER: Record<string, string> = { moomoo: "Moomoo paper account", alpaca: "Alpaca paper account", local: "Built-in simulator (Yahoo prices)" };
+const BROKER: Record<string, string> = { moomoo: "Moomoo paper account", webull: "Webull paper (sandbox)", alpaca: "Alpaca paper account", local: "Built-in simulator (Yahoo prices)" };
 
 const EDITABLE: [string, string, number, number, number][] = [
   ["daily_target_usd", "Daily target ($)", 50, 10000, 50],
@@ -100,7 +100,7 @@ export function Desk({ go }: { go: Go }) {
       </Panel>
 
       {d.broker.name === "local" && (
-        <Panel title="Connect Moomoo paper trading" idx="SETUP">
+        <Panel title="Connect a paper broker" idx="SETUP">
           <AriaSays mood="neutral" size={52} label="BROKER"
             text="Right now I trade in the built-in simulator using live Yahoo prices. To trade your Moomoo paper account instead, install moomoo OpenD, log in with your Moomoo ID, and restart FinVision. No trade password is needed for paper." />
           <ol className="sub" style={{ marginTop: 10 }}>
@@ -108,6 +108,9 @@ export function Desk({ go }: { go: Go }) {
             <li>Start it and log in with your Moomoo ID. Leave the port at <span className="mono">11111</span>.</li>
             <li>Close and reopen <span className="mono">Start FinVision.bat</span>. This panel disappears once it connects.</li>
           </ol>
+          <div className="sub">Or <b>Webull</b>: in the Webull developer portal, apply for paper-trading (sandbox) API keys, then put
+            <span className="mono"> WEBULL_APP_KEY</span>, <span className="mono">WEBULL_APP_SECRET</span> and <span className="mono">WEBULL_REGION</span> in your <span className="mono">.env</span>.
+            Set <span className="mono">FINVISION_BROKER=webull</span> to prefer it over Moomoo.</div>
           {Object.entries(d.broker_errors).map(([k, v]) => <div key={k} className="muted mono" style={{ fontSize: ".72rem" }}>{k}: {v}</div>)}
         </Panel>
       )}

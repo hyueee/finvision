@@ -104,6 +104,37 @@ class PaperOnlyTests(unittest.TestCase):
         self.assertEqual(_mm_sym("US.BRK.B"), "BRK-B")
         self.assertEqual(parse_occ("TSLA270115P00245500")["strike"], 245.5)
 
+    def test_webull_refuses_production_host(self):
+        from app.live.brokers import WebullBroker
+        with mock.patch.dict(os.environ, {"WEBULL_APP_KEY": "k", "WEBULL_APP_SECRET": "s", "WEBULL_PAPER_HOST": "api.webull.com"}):
+            with self.assertRaises(RealTradingBlocked):
+                WebullBroker()
+        with mock.patch.dict(os.environ, {"WEBULL_APP_KEY": "", "WEBULL_APP_SECRET": ""}):
+            with self.assertRaises(RuntimeError):
+                WebullBroker()
+
+    def test_webull_orders_and_positions(self):
+        from app.live.brokers import WebullBroker
+        b = WebullBroker.__new__(WebullBroker)
+        b.account_id, b._cache, b.host, b.region = "A1", {}, "api.sandbox.webull.com", "us"
+        sent = []
+        resp = lambda data: mock.Mock(status_code=200, json=lambda: data)
+        b.trade = mock.Mock()
+        b.trade.order_v3.place_order.side_effect = lambda acc, orders: sent.append(orders[0]) or resp({"client_order_id": "x"})
+        b.trade.account_v2.get_account_position.return_value = resp({"holdings": [
+            {"symbol": "AAPL", "instrument_type": "EQUITY", "quantity": "10", "cost_price": "200", "last_price": "210"},
+            {"symbol": "AAPL", "underlying_symbol": "AAPL", "instrument_type": "OPTION", "quantity": "2", "cost_price": "5", "last_price": "6",
+             "init_exp_date": "2027-01-15", "strike_price": "200", "option_type": "CALL"}]})
+        self.assertTrue(b.buy("AAPL", 10, 200.0)["ok"])
+        self.assertEqual(sent[-1]["instrument_type"], "EQUITY")
+        self.assertTrue(b.buy("AAPL270115C00200000", 2, 5.0, kind="option")["ok"])
+        leg = sent[-1]["legs"][0]
+        self.assertEqual((leg["strike_price"], leg["init_exp_date"], leg["option_type"]), ("200", "2027-01-15", "CALL"))
+        pos = {p.symbol: p for p in b.positions()}
+        self.assertEqual(pos["AAPL"].qty, 10)
+        self.assertEqual(pos["AAPL270115C00200000"].kind, "option")
+        self.assertAlmostEqual(pos["AAPL270115C00200000"].unrealized, 200.0)
+
     def test_moomoo_requires_opend(self):
         with mock.patch.dict(os.environ, {"MOOMOO_OPEND_PORT": "1"}):
             with self.assertRaises(RuntimeError):

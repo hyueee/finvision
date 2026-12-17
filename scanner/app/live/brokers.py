@@ -1,11 +1,12 @@
 """Paper-trading brokers for the live AI bot. PAPER ONLY: no code path here can reach a real account.
 
-Brokers (choose with FINVISION_BROKER = auto | moomoo | alpaca | local):
+Brokers (choose with FINVISION_BROKER = auto | moomoo | webull | alpaca | local):
   moomoo  Moomoo OpenAPI via the OpenD gateway (127.0.0.1:11111), trd_env fixed to SIMULATE.
           Paper stock and paper option accounts are separate; both are discovered automatically.
+  webull  Webull OpenAPI sandbox (paper) host only; needs WEBULL_APP_KEY / WEBULL_APP_SECRET sandbox keys.
   alpaca  Alpaca paper endpoint (TradingClient(paper=True)); needs ALPACA_API_KEY / ALPACA_SECRET_KEY.
   local   Built-in simulator on Yahoo prices (works with no account; fills at last price ± slippage).
-auto tries moomoo, then alpaca, then local.
+auto tries moomoo, then webull, then alpaca, then local.
 """
 from __future__ import annotations
 
@@ -514,6 +515,158 @@ class AlpacaBroker(Broker):
         return self._place("SELL", symbol, qty, reason)
 
 
+# ── Webull OpenAPI (paper / sandbox only) ───────────────────────────────────
+
+WEBULL_PAPER_HOST = "api.sandbox.webull.com"
+
+
+def _pick(d: dict, *keys, default=0.0):
+    """First present key, searching nested dicts/lists (Webull field names vary by region/version)."""
+    if isinstance(d, dict):
+        for k in keys:
+            if d.get(k) not in (None, ""):
+                return d[k]
+        for v in d.values():
+            if isinstance(v, (dict, list)):
+                r = _pick(v, *keys, default=None)
+                if r is not None:
+                    return r
+    elif isinstance(d, list):
+        for v in d:
+            r = _pick(v, *keys, default=None)
+            if r is not None:
+                return r
+    return default
+
+
+class WebullBroker(Broker):
+    """Webull OpenAPI against the paper-trading sandbox. Needs sandbox keys: Webull developer portal → My Application →
+    'Using OpenAPI service in Paper Trading'. The host is forced to a sandbox/test host; production hosts are refused."""
+    name = "webull"
+
+    def __init__(self):
+        key, secret = os.environ.get("WEBULL_APP_KEY"), os.environ.get("WEBULL_APP_SECRET")
+        if not key or not secret:
+            raise RuntimeError("webull: set WEBULL_APP_KEY and WEBULL_APP_SECRET (paper/sandbox keys) in .env")
+        self.host = os.environ.get("WEBULL_PAPER_HOST", WEBULL_PAPER_HOST).strip().replace("https://", "").replace("http://", "").strip("/")
+        if not any(t in self.host for t in ("sandbox", "uat")):
+            raise RealTradingBlocked(f"webull: {self.host} is not a paper/sandbox host")
+        self.region = os.environ.get("WEBULL_REGION", "us").lower()
+        from webull.core.client import ApiClient
+        from webull.trade.trade_client import TradeClient
+        self.api = ApiClient(key, secret, self.region)
+        self.api.add_endpoint(self.region, self.host)
+        self.api._stream_logger_set = True  # keep the SDK from logging every call to stdout and webull_trade_sdk.log
+        self.trade = TradeClient(self.api)
+        self.account_id = os.environ.get("WEBULL_ACCOUNT_ID") or self._first_account()
+        self._cache: dict = {}
+
+    def _json(self, res):
+        if getattr(res, "status_code", 200) != 200:
+            raise RuntimeError(f"webull HTTP {res.status_code}: {str(getattr(res, 'text', ''))[:200]}")
+        return res.json()
+
+    def _first_account(self) -> str:
+        data = self._json(self.trade.account_v2.get_account_list())
+        acc = _pick(data, "account_id", default=None)
+        if not acc:
+            raise RuntimeError("webull: no account in the sandbox")
+        return str(acc)
+
+    def _cached(self, key, fn, ttl=4.0):  # Webull allows ~2 account calls / 2 s
+        hit = self._cache.get(key)
+        if hit and time.time() - hit[0] < ttl:
+            return hit[1]
+        v = fn()
+        self._cache[key] = (time.time(), v)
+        return v
+
+    def connected(self):
+        try:
+            self._first_account()
+            return True
+        except Exception:
+            return False
+
+    def account(self):
+        d = self._cached("bal", lambda: self._json(self.trade.account_v2.get_account_balance(self.account_id)))
+        eq = float(_pick(d, "total_net_liquidation_value", "net_liquidation_value", "total_asset", "total_assets", "net_liquidation"))
+        cash = float(_pick(d, "total_cash_balance", "cash_balance", "settled_cash", "cash"))
+        bp = float(_pick(d, "day_buying_power", "buying_power", "overnight_buying_power", default=cash))
+        return Account(cash=cash, equity=eq or cash, buying_power=bp)
+
+    def positions(self):
+        d = self._cached("pos", lambda: self._json(self.trade.account_v2.get_account_position(self.account_id)))
+        rows = d if isinstance(d, list) else _pick(d, "holdings", "positions", "items", "data", default=[])
+        out = []
+        for r in rows or []:
+            qty = float(_pick(r, "quantity", "qty", "position", default=0) or 0)
+            if not qty:
+                continue
+            itype = str(_pick(r, "instrument_type", "asset_type", default="EQUITY")).upper()
+            sym = str(_pick(r, "symbol", "ticker", default=""))
+            is_opt = "OPTION" in itype
+            if is_opt:
+                exp = str(_pick(r, "init_exp_date", "option_expire_date", "expiration_date", default=""))[:10]
+                strike = float(_pick(r, "strike_price", default=0) or 0)
+                cp = "C" if str(_pick(r, "option_type", default="CALL")).upper().startswith("C") else "P"
+                und = str(_pick(r, "underlying_symbol", default=sym))
+                sym = f"{und}{exp[2:4]}{exp[5:7]}{exp[8:10]}{cp}{int(round(strike * 1000)):08d}" if exp else sym
+            out.append(Position(sym, qty, float(_pick(r, "cost_price", "avg_cost", "average_cost", default=0) or 0),
+                                float(_pick(r, "last_price", "market_price", "price", default=0) or 0),
+                                "option" if is_opt else "stock", _underlying_of(sym) if is_opt else sym, 100 if is_opt else 1))
+        return out
+
+    def orders(self, n=50):
+        try:
+            d = self._json(self.trade.order_v3.get_order_history(self.account_id, page_size=n))
+        except Exception:
+            return []
+        rows = d if isinstance(d, list) else _pick(d, "orders", "items", "data", default=[])
+        return [{"id": str(_pick(r, "client_order_id", "order_id", default="")), "time": str(_pick(r, "place_time", "create_time", default="")),
+                 "side": str(_pick(r, "side", default="")), "symbol": str(_pick(r, "symbol", default="")),
+                 "qty": float(_pick(r, "quantity", "total_quantity", default=0) or 0),
+                 "price": float(_pick(r, "filled_price", "avg_filled_price", "limit_price", default=0) or 0),
+                 "status": str(_pick(r, "status", "order_status", default="")), "reason": ""} for r in (rows or [])[:n]]
+
+    def _place(self, side, symbol, qty, price_hint, kind, reason):
+        import uuid
+        pad = 0.02 if kind == "option" else 0.002
+        px = round(price_hint * (1 + pad) if side == "BUY" else price_hint * (1 - pad), 2)
+        cid = uuid.uuid4().hex[:32]
+        base = {"client_order_id": cid, "combo_type": "NORMAL", "order_type": "LIMIT", "limit_price": f"{px:.2f}",
+                "quantity": str(int(qty)), "side": side, "time_in_force": "DAY", "entrust_type": "QTY"}
+        if kind == "option":
+            o = parse_occ(symbol)
+            if not o:
+                return {"ok": False, "error": f"bad option code {symbol}"}
+            leg = {"side": side, "quantity": str(int(qty)), "symbol": o["underlying"], "strike_price": f"{o['strike']:g}",
+                   "init_exp_date": o["expiry"], "instrument_type": "OPTION", "option_type": "CALL" if o["type"] == "C" else "PUT", "market": "US"}
+            order = {**base, "option_strategy": "SINGLE", "legs": [leg]}
+        else:
+            order = {**base, "symbol": symbol, "instrument_type": "EQUITY", "market": "US", "support_trading_session": "CORE"}
+        try:
+            res = self.trade.order_v3.place_order(self.account_id, [order])
+            if getattr(res, "status_code", 200) != 200 and kind == "option":  # older field name in some SDK versions
+                order["legs"][0]["option_expire_date"] = order["legs"][0].pop("init_exp_date")
+                res = self.trade.order_v3.place_order(self.account_id, [order])
+            self._json(res)
+        except Exception as e:
+            return {"ok": False, "error": str(e)[:200]}
+        self._cache.clear()
+        return {"ok": True, "id": cid, "time": datetime.now().isoformat(timespec="seconds"), "side": side, "symbol": symbol,
+                "qty": qty, "price": px, "kind": kind, "status": "SUBMITTED", "reason": reason}
+
+    def buy(self, symbol, qty, price_hint, kind="stock", underlying="", reason=""):
+        return self._place("BUY", symbol, qty, price_hint, kind, reason)
+
+    def sell(self, symbol, qty, price_hint, kind="stock", reason=""):
+        return self._place("SELL", symbol, qty, price_hint, kind, reason)
+
+    def describe(self):
+        return {**super().describe(), "account": self.account_id, "host": self.host, "region": self.region, "quotes": "yahoo"}
+
+
 # ── selection ────────────────────────────────────────────────────────────────
 
 _BROKER: Broker | None = None
@@ -525,11 +678,13 @@ def get_broker(refresh: bool = False) -> Broker:
     if _BROKER is not None and not refresh:
         return _BROKER
     want = os.environ.get("FINVISION_BROKER", "auto").lower()
-    order = [want] if want in ("moomoo", "alpaca", "local") else ["moomoo", "alpaca", "local"]
+    order = [want] if want in ("moomoo", "webull", "alpaca", "local") else ["moomoo", "webull", "alpaca", "local"]
     for name in order:
         try:
             if name == "moomoo":
                 _BROKER = MoomooBroker()
+            elif name == "webull":
+                _BROKER = WebullBroker()
             elif name == "alpaca":
                 _BROKER = AlpacaBroker()
             else:

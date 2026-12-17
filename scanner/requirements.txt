@@ -8,5 +8,3 @@ scipy>=1.11.0
 requests>=2.31.0
 fastapi>=0.110.0
 uvicorn>=0.29.0
-moomoo-api>=9.0
-alpaca-py>=0.30.0
