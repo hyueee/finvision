@@ -23,15 +23,27 @@ def get_peers(ticker: str, sector: str, n: int = 5) -> List[str]:
     return peers[:n]
 
 
+def _safe_info(fn, sym):
+    try:
+        return fn(sym) or {}
+    except Exception:
+        return {}
+
+
 def fetch_peer_data(peers: List[str]) -> pd.DataFrame:
     if not peers:
         return pd.DataFrame()
+
+    from app.shared.data_sources import get_ticker_info
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(8, len(peers))) as pool:  # cached a day on disk
+        infos = dict(zip(peers, pool.map(lambda p: _safe_info(get_ticker_info, p), peers)))
 
     rows = []
     for peer in peers:
         row: dict = {"ticker": peer}
         try:
-            info = yf.Ticker(peer).info or {}
+            info = infos.get(peer) or {}
             row["marketCap"] = safe_float(info.get("marketCap"))
             row["trailingPE"] = safe_float(info.get("trailingPE"))
             raw_rev_growth = safe_float(info.get("revenueGrowth"))

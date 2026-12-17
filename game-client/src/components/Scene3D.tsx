@@ -1,70 +1,108 @@
 import { Canvas, useFrame } from "@react-three/fiber";
-import { Sparkles, Stars } from "@react-three/drei";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
 
-/** Rotating golden magic circle built from rings and rune ticks. */
-export function MagicCircle({ radius = 4, color = "#e8b64c", speed = 0.05, opacity = 0.55 }: { radius?: number; color?: string; speed?: number; opacity?: number }) {
+/** Infinite perspective grid scrolling toward the camera. */
+function GridFloor({ color = "#3be8ff", size = 80, step = 2, speed = 0.6 }: { color?: string; size?: number; step?: number; speed?: number }) {
   const g = useRef<THREE.Group>(null!);
-  const inner = useRef<THREE.Group>(null!);
-  const runes = useMemo(() => {
+  const geo = useMemo(() => {
     const pts: number[] = [];
-    const n = 48;
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2, r1 = radius * 0.86, r2 = radius * (i % 4 === 0 ? 0.74 : 0.8);
-      pts.push(Math.cos(a) * r1, Math.sin(a) * r1, 0, Math.cos(a) * r2, Math.sin(a) * r2, 0);
-    }
-    // hexagram
-    for (let k = 0; k < 2; k++) for (let i = 0; i < 3; i++) {
-      const a1 = k * Math.PI / 3 + (i / 3) * Math.PI * 2 + Math.PI / 2, a2 = k * Math.PI / 3 + ((i + 1) / 3) * Math.PI * 2 + Math.PI / 2, r = radius * 0.62;
-      pts.push(Math.cos(a1) * r, Math.sin(a1) * r, 0, Math.cos(a2) * r, Math.sin(a2) * r, 0);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
-    return geo;
-  }, [radius]);
-  useFrame((_, dt) => {
-    g.current.rotation.z += dt * speed;
-    inner.current.rotation.z -= dt * speed * 2.2;
-  });
-  const mat = { color, transparent: true, opacity, toneMapped: false } as const;
+    for (let i = -size / 2; i <= size / 2; i += step) { pts.push(i, 0, -size / 2, i, 0, size / 2, -size / 2, 0, i, size / 2, 0, i); }
+    const b = new THREE.BufferGeometry(); b.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3)); return b;
+  }, [size, step]);
+  useFrame((_, dt) => { g.current.position.z = (g.current.position.z + dt * speed) % step; });
   return (
     <group ref={g}>
-      {[1, 0.92, 0.62, 0.3].map((f, i) => (
-        <mesh key={i}><ringGeometry args={[radius * f - 0.02, radius * f, 128]} /><meshBasicMaterial {...mat} side={THREE.DoubleSide} /></mesh>
-      ))}
-      <lineSegments geometry={runes}><lineBasicMaterial {...mat} /></lineSegments>
-      <group ref={inner}>
-        {Array.from({ length: 6 }).map((_, i) => {
-          const a = (i / 6) * Math.PI * 2;
-          return (<mesh key={i} position={[Math.cos(a) * radius * 0.46, Math.sin(a) * radius * 0.46, 0]}><circleGeometry args={[radius * 0.06, 32]} /><meshBasicMaterial {...mat} opacity={opacity * 0.8} /></mesh>);
-        })}
-      </group>
+      <lineSegments geometry={geo}><lineBasicMaterial color={color} transparent opacity={0.16} toneMapped={false} /></lineSegments>
     </group>
   );
+}
+
+/** A distant skyline of data columns, like a bar chart city, gently breathing. */
+function DataCity({ n = 70 }: { n?: number }) {
+  const ref = useRef<THREE.InstancedMesh>(null!);
+  const seeds = useMemo(() => Array.from({ length: n }, (_, i) => ({
+    x: (i - n / 2) * 1.3 + Math.sin(i * 7.1) * 0.4, z: -26 - (i % 5) * 3.5, h: 1 + Math.abs(Math.sin(i * 3.7)) * 7, ph: i * 0.37,
+  })), [n]);
+  const m = useMemo(() => new THREE.Matrix4(), []);
+  useFrame(({ clock }) => {
+    const t = clock.getElapsedTime();
+    seeds.forEach((s, i) => {
+      const h = s.h * (0.85 + 0.15 * Math.sin(t * 0.6 + s.ph));
+      m.compose(new THREE.Vector3(s.x, h / 2, s.z), new THREE.Quaternion(), new THREE.Vector3(0.5, h, 0.5));
+      ref.current.setMatrixAt(i, m);
+    });
+    ref.current.instanceMatrix.needsUpdate = true;
+  });
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, n]}>
+      <boxGeometry args={[1, 1, 1]} />
+      <meshBasicMaterial color="#3be8ff" transparent opacity={0.08} toneMapped={false} />
+    </instancedMesh>
+  );
+}
+
+function Motes({ count = 140, color = "#3be8ff" }: { count?: number; color?: string }) {
+  const ref = useRef<THREE.Points>(null!);
+  const geo = useMemo(() => {
+    const p = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) { p[i * 3] = (Math.random() - 0.5) * 40; p[i * 3 + 1] = Math.random() * 12; p[i * 3 + 2] = -Math.random() * 30; }
+    const b = new THREE.BufferGeometry(); b.setAttribute("position", new THREE.BufferAttribute(p, 3)); return b;
+  }, [count]);
+  useFrame((_, dt) => {
+    const a = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < count; i++) { let y = a.getY(i) + dt * 0.25; if (y > 12) y = 0; a.setY(i, y); }
+    a.needsUpdate = true; ref.current.rotation.y += dt * 0.005;
+  });
+  return <points ref={ref} geometry={geo}><pointsMaterial color={color} size={0.06} transparent opacity={0.6} toneMapped={false} /></points>;
 }
 
 function Drift() {
   useFrame(({ camera, clock }) => {
     const t = clock.getElapsedTime();
-    camera.position.x = Math.sin(t * 0.05) * 0.6;
-    camera.position.y = Math.cos(t * 0.04) * 0.4;
-    camera.lookAt(0, 0, 0);
+    camera.position.x = Math.sin(t * 0.04) * 1.2;
+    camera.lookAt(0, 1.6, -20);
   });
   return null;
 }
 
-/** Full-page animated backdrop: stars, drifting gold motes and a slow magic circle. */
+/** Full-page backdrop: tactical grid floor, data skyline, drifting motes. */
 export function Backdrop() {
   const small = typeof window !== "undefined" && window.innerWidth < 860;
   return (
     <div className="backdrop" aria-hidden>
-      <Canvas dpr={[1, 1.5]} camera={{ position: [0, 0, 10], fov: 55 }} gl={{ antialias: true, alpha: true }}>
-        <Stars radius={60} depth={40} count={small ? 1200 : 2600} factor={3} saturation={0} fade speed={0.6} />
-        <Sparkles count={small ? 40 : 90} scale={[18, 10, 6]} size={3} speed={0.25} color="#f6cf6a" opacity={0.7} />
-        <group position={[5.5, -2.6, -4]} rotation={[-0.9, 0.2, 0]}><MagicCircle radius={5} opacity={0.22} speed={0.03} /></group>
+      <Canvas dpr={[1, 1.5]} camera={{ position: [0, 2.2, 8], fov: 60 }} gl={{ antialias: true, alpha: true }}>
+        <fog attach="fog" args={["#05070a", 8, 42]} />
+        <GridFloor />
+        <DataCity n={small ? 36 : 70} />
+        <Motes count={small ? 60 : 140} />
         <Drift />
       </Canvas>
     </div>
+  );
+}
+
+/** Spinning hex landing pad used by the supply-drop scene. */
+export function HexPad({ radius = 2.6, color = "#3be8ff", speed = 0.2, opacity = 0.6 }: { radius?: number; color?: string; speed?: number; opacity?: number }) {
+  const outer = useRef<THREE.Group>(null!), inner = useRef<THREE.Group>(null!);
+  const ticks = useMemo(() => {
+    const pts: number[] = [];
+    for (let i = 0; i < 72; i++) { const a = (i / 72) * Math.PI * 2, r1 = radius * 0.9, r2 = radius * (i % 6 === 0 ? 0.78 : 0.85); pts.push(Math.cos(a) * r1, Math.sin(a) * r1, 0, Math.cos(a) * r2, Math.sin(a) * r2, 0); }
+    const b = new THREE.BufferGeometry(); b.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3)); return b;
+  }, [radius]);
+  useFrame((_, dt) => { outer.current.rotation.z += dt * speed; inner.current.rotation.z -= dt * speed * 1.8; });
+  const mat = { color, transparent: true, opacity, toneMapped: false, side: THREE.DoubleSide } as const;
+  return (
+    <group>
+      <group ref={outer}>
+        <mesh><ringGeometry args={[radius - 0.03, radius, 6]} /><meshBasicMaterial {...mat} /></mesh>
+        <lineSegments geometry={ticks}><lineBasicMaterial {...mat} /></lineSegments>
+      </group>
+      <group ref={inner}>
+        <mesh><ringGeometry args={[radius * 0.6 - 0.02, radius * 0.6, 6, 1, 0, Math.PI * 1.4]} /><meshBasicMaterial {...mat} /></mesh>
+        <mesh><ringGeometry args={[radius * 0.4 - 0.05, radius * 0.4, 64]} /><meshBasicMaterial {...mat} opacity={opacity * 0.6} /></mesh>
+      </group>
+      <mesh><circleGeometry args={[radius * 0.98, 6]} /><meshBasicMaterial {...mat} opacity={opacity * 0.06} /></mesh>
+    </group>
   );
 }

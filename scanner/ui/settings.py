@@ -36,8 +36,29 @@ def _watchlist_settings_tab():
         save_prefs(market_focus=choice)
         st.success(f"Market focus set to {labels[choice]}. Reloading…")
         st.rerun()
-    st.caption("Sets the default scan universe for every scanner and hides the Malaysia-only tabs when US is selected. "
-               "A custom watchlist below still overrides the universe.")
+    st.caption("Sets the default scan universe for every scanner and hides the Malaysia-only tabs when US is selected.")
+
+    # ── Loadout: universe + liquidity prescreen ───────────────────────────────
+    from app.shared.marketdata import filters, universe
+    st.subheader("🎯 Scan universe & filters")
+    f = filters()
+    unis = ["sp500_etf", "sp500", "etf", "watchlist"]
+    names = {u: f"{n} ({len(universe(u))})" for u, n in
+             zip(unis, ["S&P 500 + ETFs", "S&P 500 only", "ETFs only", "My watchlist"])}
+    with st.form("loadout"):
+        u = st.radio("Universe", unis, index=unis.index(f["universe"]) if f["universe"] in unis else 0,
+                     format_func=names.get, horizontal=True)
+        c1, c2, c3 = st.columns(3)
+        mp = c1.number_input("Min price ($)", 0.0, 1000.0, float(f["min_price"]), 1.0)
+        dv = c2.number_input("Min avg daily $ volume ($M)", 0.0, 5000.0, float(f["min_dollar_vol_m"]), 5.0)
+        rv = c3.number_input("Min relative volume (× 20-day avg, 0 = off)", 0.0, 10.0, float(f["min_rel_vol"]), 0.1)
+        if st.form_submit_button("Save filters", type="primary"):
+            from app.shared.prefs import save_prefs as _sp
+            _sp(universe=u, min_price=mp, min_dollar_vol_m=dv, min_rel_vol=rv)
+            st.success("Saved. The next scan uses these filters.")
+    st.caption("Prices for the whole list download in one batch, then names failing the filters are skipped "
+               "before scoring. $20M+ daily dollar volume keeps spreads tight; 1.5× relative volume finds "
+               "stocks in play today (best for intraday).")
 
     # ── Watchlist Management ──────────────────────────────────────────────────
     st.subheader("📋 Your Watchlist")

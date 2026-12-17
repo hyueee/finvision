@@ -1,4 +1,4 @@
-# FinVision · Fantasy JRPG theme (royal navy + gold). Dark only.
+# FinVision // OPS · dark tactical theme (matches the game client). Dark only.
 [client]
 toolbarMode = "minimal"          # hide Deploy and developer menus
 
@@ -7,28 +7,30 @@ gatherUsageStats = false
 
 [theme]
 base = "dark"
-primaryColor = "#e8b64c"                 # guild gold
-backgroundColor = "#0a1230"              # royal navy
-secondaryBackgroundColor = "#141f47"     # panel navy
-textColor = "#f1e6c8"                    # parchment
-linkColor = "#f6cf6a"
-borderColor = "#3a3f6b"
+primaryColor = "#3be8ff"                 # signal cyan
+backgroundColor = "#07090d"              # near-black
+secondaryBackgroundColor = "#10161e"     # panel
+textColor = "#dce6ee"
+linkColor = "#3be8ff"
+borderColor = "#1c2733"
 showWidgetBorder = true
-baseRadius = "10px"
-buttonRadius = "12px"
-font = "Nunito:https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap"
-headingFont = "Cinzel:https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&display=swap"
-headingFontWeights = [800, 700, 700, 700, 600, 600]
-metricValueFontWeight = 700
-greenColor = "#4ade80"
-redColor = "#fb7185"
-blueColor = "#60a5fa"
-violetColor = "#c084fc"
-yellowColor = "#facc15"
-dataframeHeaderBackgroundColor = "#1b2858"
-chartCategoricalColors = ["#e8b64c", "#60a5fa", "#c084fc", "#4ade80", "#fb7185", "#22d3ee", "#f97316", "#a3e635", "#f472b6", "#94a3b8"]
-chartSequentialColors = ["#1b2858", "#26407a", "#355c9c", "#4b7bb8", "#6f9bcc", "#9ab8d6", "#c9cfa8", "#e3c574", "#eab752", "#e8b64c"]
+baseRadius = "2px"
+buttonRadius = "2px"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "Rajdhani:https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap"
+headingFontWeights = [700, 700, 700, 600, 600, 600]
+metricValueFontWeight = 600
+greenColor = "#2ee59d"
+redColor = "#ff4d6a"
+blueColor = "#3be8ff"
+violetColor = "#c77dff"
+yellowColor = "#ffb547"
+orangeColor = "#ff8a3d"
+dataframeHeaderBackgroundColor = "#121a23"
+chartCategoricalColors = ["#3be8ff", "#ffb547", "#c77dff", "#2ee59d", "#ff4d6a", "#5b8cff", "#ff8a3d", "#a3e635", "#f472b6", "#7b8794"]
+chartSequentialColors = ["#0b1a22", "#0e2a36", "#10404f", "#13566a", "#166d85", "#1a86a2", "#209fbf", "#2bb9db", "#36d2f2", "#3be8ff"]
 
 [theme.sidebar]
-backgroundColor = "#070d24"
-secondaryBackgroundColor = "#111a3d"
+backgroundColor = "#05070a"
+secondaryBackgroundColor = "#0d1218"

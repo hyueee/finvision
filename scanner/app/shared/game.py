@@ -26,18 +26,18 @@ QUEST_BONUS = 25
 ALL_QUESTS_BONUS = 50
 
 QUEST_POOL = {
-    "scan": "Complete a mission (run a scanner)",
-    "research": "Consult the Oracle about a stock",
+    "scan": "Deploy an op (run a scanner)",
+    "research": "Run intel on a stock",
     "paper_step": "Give Claude's bot its daily turn",
-    "replay": "Run a time-trial replay",
-    "trade": "Make a trade in the Arena",
-    "summon": "Do your daily summon",
+    "replay": "Run a 60-day replay simulation",
+    "trade": "Place a paper trade in the Arena",
+    "summon": "Open your daily supply drop",
 }
 
 LEVELS = [  # (cumulative XP needed, title)
-    (0, "Rookie"), (100, "Chart Reader"), (300, "Swing Scout"), (600, "Trend Rider"),
-    (1000, "Risk Manager"), (1600, "Portfolio Pro"), (2500, "Market Strategist"),
-    (4000, "Market Wizard"), (6000, "Legend"),
+    (0, "Recruit"), (100, "Operator"), (300, "Specialist"), (600, "Veteran"),
+    (1000, "Elite"), (1600, "Commander"), (2500, "Strategist"),
+    (4000, "Apex"), (6000, "Legend"),
 ]
 
 ACHIEVEMENTS = {
@@ -53,8 +53,8 @@ ACHIEVEMENTS = {
     "streak_7": ("🌋", "Unstoppable", "7-day streak"),
     "quests_all": ("✅", "Quest Master", "Finish all 3 daily quests in one day"),
     "level_5": ("👑", "Risk Manager", "Reach level 5"),
-    "lucky_star": ("🌟", "Lucky Star", "Summon an SSR card"),
-    "collector": ("📚", "Collector", "Collect 20 different cards"),
+    "lucky_star": ("🌟", "Lucky Star", "Pull an S-tier from a supply drop"),
+    "collector": ("📚", "Collector", "Hold 20 different stocks in your vault"),
 }
 
 

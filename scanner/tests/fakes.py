@@ -1,6 +1,9 @@
 """Offline stand-ins for Yahoo Finance so tests never touch the network."""
 from __future__ import annotations
 
+import os as _os
+_os.environ.setdefault("FINVISION_NO_PRESCREEN", "1")  # scanner tests patch per-symbol fetchers
+
 import hashlib
 import time
 

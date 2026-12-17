@@ -55,7 +55,7 @@ def run_one(name: str, tickers: list[str] | None, mode: str | None, top: int) ->
 
     scan_path, out_path, cfg_path, label_col, bucket_col = SCANNERS[name]
     scan_mod, out_mod, cfg_mod = (importlib.import_module(p) for p in (scan_path, out_path, cfg_path))
-    symbols = tickers or _load_watchlist() or get_universe(name)
+    symbols = tickers or get_universe(name)  # Loadout universe (watchlist is one option)
     mode = mode or cfg_mod.DEFAULT_MODE
 
     previous = out_mod.load_latest()

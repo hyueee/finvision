@@ -82,9 +82,9 @@ def act(action: str, **ctx) -> list[dict]:
 
 
 SCANNERS = {
-    "swing": ("app.swing.outputs", "symbol", "setup_bucket", "Swing Hunt"),
-    "intraday": ("app.intraday.outputs", "symbol", "setup_bucket", "Lightning Raid"),
-    "longterm": ("app.longterm.outputs", "symbol", "investment_bucket", "Long Expedition"),
+    "swing": ("app.swing.outputs", "symbol", "setup_bucket", "Swing"),
+    "intraday": ("app.intraday.outputs", "symbol", "setup_bucket", "Intraday"),
+    "longterm": ("app.longterm.outputs", "symbol", "investment_bucket", "Long-term"),
 }
 
 
@@ -108,13 +108,15 @@ def cards_from(kind: str, limit: int | None = None) -> list[dict]:
     df = df.sort_values("total_score", ascending=False)
     if limit:
         df = df.head(limit)
+    from app.shared.marketdata import sector_map
+    sectors = sector_map()
     out = []
     for _, r in df.iterrows():
         price = r.get("latest_close", r.get("current_price"))
         out.append(clean(gacha.card(
             r[sym_col], r["total_score"], r.get(bucket_col), label, price,
             {"grade": r.get("signal_quality"), "rsi": r.get("rsi_14"),
-             "ret20": r.get("return_20d_pct"), "sector": r.get("sector"),
+             "ret20": r.get("return_20d_pct"), "sector": r.get("sector") or sectors.get(r[sym_col]),
              "earnings_in": r.get("days_to_earnings"), "name": r.get("company_name") or r.get("short_name")})))
     return out
 
@@ -160,6 +162,37 @@ def job(jid: str):
     return JOBS[jid]
 
 
+# ── loadout (scan universe + liquidity filters) ──────────────────────────────
+
+class Loadout(BaseModel):
+    universe: str | None = None
+    min_price: float | None = None
+    min_dollar_vol_m: float | None = None
+    min_rel_vol: float | None = None
+
+
+@app.get("/api/loadout")
+def get_loadout():
+    from app.shared.marketdata import filters, universe
+    f = filters()
+    wl = os.path.join(SCANNER_DIR, "watchlist.txt")
+    n_wl = sum(1 for ln in open(wl, encoding="utf-8") if ln.strip() and not ln.startswith("#")) if os.path.exists(wl) else 0
+    return {**f, "counts": {**{u: len(universe(u)) for u in ("sp500_etf", "sp500", "etf")}, "watchlist": n_wl}}
+
+
+@app.post("/api/loadout")
+def set_loadout(body: Loadout):
+    from app.shared.prefs import save_prefs
+    upd = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "universe" in upd and upd["universe"] not in ("sp500_etf", "sp500", "etf", "watchlist"):
+        raise HTTPException(400, "Unknown universe")
+    for k, lo, hi in (("min_price", 0, 1000), ("min_dollar_vol_m", 0, 5000), ("min_rel_vol", 0, 10)):
+        if k in upd:
+            upd[k] = max(lo, min(hi, float(upd[k])))
+    save_prefs(**upd)
+    return get_loadout()
+
+
 # ── home / state ────────────────────────────────────────────────────────────
 
 @app.get("/api/state")
@@ -179,11 +212,14 @@ def state():
                       "spark": [round(float(x), 2) for x in c.tail(60)]})
     spy = next((r for r in realm if r["symbol"] == "SPY"), {})
     mood = mood_for_market(spy.get("change"))
+    vix = next((r for r in realm if r["symbol"] == "^VIX"), {}).get("price")
+    vtxt = f" VIX {vix:.1f}." if vix else ""
+    chg = spy.get("change", 0) or 0
     lines = {
-        "excited": f"The S&P 500 is up {spy.get('change', 0):+.1f}% today! The guild is in high spirits ✨",
-        "happy": "A calm, green day in the realm. Good time to scout new missions.",
-        "neutral": "Markets are drifting. Patience is a mage's best spell.",
-        "worried": f"Rough seas: S&P 500 {spy.get('change', 0):+.1f}%. Guard your stops, adventurer.",
+        "excited": f"Risk-on. S&P 500 {chg:+.1f}%.{vtxt} Breakouts tend to follow through on days like this; size normally.",
+        "happy": f"Constructive tape. S&P 500 {chg:+.1f}%.{vtxt} Good window to run Ops and review A/S-tier setups.",
+        "neutral": f"Range day. S&P 500 {chg:+.1f}%.{vtxt} Favour pullbacks to support over chasing.",
+        "worried": f"Risk-off. S&P 500 {chg:+.1f}%.{vtxt} Tighten stops, cut size, wait for the dust to settle.",
     }
     top = sorted(cards_from("swing", 20) + cards_from("longterm", 10) + cards_from("intraday", 10),
                  key=lambda c: c.get("score") or 0, reverse=True)
@@ -233,6 +269,11 @@ def do_summon():
 def collection():
     col = gacha.load_collection()
     cards = sorted(col["cards"].values(), key=lambda c: (-(c.get("stars") or 0), -(c.get("score") or 0)))
+    legacy = {"Swing Hunt": "Swing", "Lightning Raid": "Intraday", "Long Expedition": "Long-term", "Oracle": "Intel"}
+    for c in cards:  # cards saved before the tactical rename
+        c["class"] = gacha.hero_class(str(c.get("setup", "")).upper().replace(" ", "_"))
+        c["colour"] = gacha.rarity(c.get("score"))["colour"]
+        c["scanner"] = legacy.get(c.get("scanner"), c.get("scanner"))
     return clean({"cards": cards, "pulls": col.get("pulls", 0)})
 
 
@@ -255,11 +296,7 @@ def run_mission(kind: str):
     scan = importlib.import_module(f"app.{kind}.scanner")
     outs = importlib.import_module(SCANNERS[kind][0])
     cfg = importlib.import_module(f"app.{kind}.config")
-    wl_path = os.path.join(SCANNER_DIR, "watchlist.txt")
-    wl = []
-    if os.path.exists(wl_path):
-        wl = [ln.strip().upper() for ln in open(wl_path, encoding="utf-8") if ln.strip() and not ln.startswith("#")]
-    symbols = wl or get_universe(kind)
+    symbols = get_universe(kind)  # Loadout decides: S&P 500 / ETFs / both / watchlist
 
     def fn(progress):
         df = scan.run_scan(symbols, cfg.DEFAULT_MODE, progress_cb=progress)
@@ -268,7 +305,9 @@ def run_mission(kind: str):
         from app.shared.parallel import get_report
         rep = get_report(df) or {}
         events = act("scan") if df is not None and not df.empty else []
-        return {"found": 0 if df is None else len(df), "report": rep, "events": events}
+        from app.shared.marketdata import LAST_PRESCREEN
+        return {"found": 0 if df is None else len(df), "report": rep, "events": events,
+                "prescreen": dict(LAST_PRESCREEN)}
 
     return {"job": start_job(f"scan:{kind}", fn)}
 
@@ -294,7 +333,7 @@ def oracle(ticker: str):
         if hist is not None and not hist.empty:
             h = hist.tail(180)
             closes = [{"d": str(i)[:10], "c": round(float(v), 2)} for i, v in h["Close"].items()]
-        card = gacha.card(t, s.total_score, raw.get("investment_bucket"), "Oracle", raw.get("current_price"),
+        card = gacha.card(t, s.total_score, raw.get("investment_bucket"), "Intel", raw.get("current_price"),
                           {"name": raw.get("company_name") or raw.get("long_name"), "sector": raw.get("sector"),
                            "grade": s.signal_quality})
         stats = {"Quality": s.quality_score, "Growth": s.growth_score, "Value": s.valuation_score,

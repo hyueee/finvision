@@ -2,29 +2,45 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useState } from "react";
 import { api, type State } from "./api";
 import { EventsProvider, useEvents } from "./components/Events";
+import { ICONS, Logo } from "./components/Icons";
 import { Backdrop } from "./components/Scene3D";
 import { Arena } from "./pages/Arena";
-import { GuildHall } from "./pages/GuildHall";
-import { HallOfFame } from "./pages/HallOfFame";
-import { Missions } from "./pages/Missions";
-import { Oracle } from "./pages/Oracle";
-import { Summon } from "./pages/Summon";
+import { Armory } from "./pages/Armory";
+import { Career } from "./pages/Career";
+import { Drop } from "./pages/Drop";
+import { HQ } from "./pages/HQ";
+import { Intel } from "./pages/Intel";
+import { LoadoutPage } from "./pages/LoadoutPage";
+import { Ops } from "./pages/Ops";
 
-export type Route = "hall" | "summon" | "missions" | "oracle" | "arena" | "fame";
+export type Route = "hq" | "ops" | "drop" | "intel" | "arena" | "career" | "armory" | "loadout";
 export type Go = (r: Route, arg?: string) => void;
 
-const MENU: { id: Route; ico: string; label: string; sub: string }[] = [
-  { id: "hall", ico: "🏰", label: "Guild Hall", sub: "Home" },
-  { id: "summon", ico: "🎴", label: "Summon", sub: "Gacha & album" },
-  { id: "missions", ico: "🗡️", label: "Missions", sub: "Scanners" },
-  { id: "oracle", ico: "🔮", label: "Oracle", sub: "Stock research" },
-  { id: "arena", ico: "⚔️", label: "Arena", sub: "Paper trading" },
-  { id: "fame", ico: "🏆", label: "Hall of Fame", sub: "Badges" },
+const MENU: { id: Route; label: string; sub: string; group: string }[] = [
+  { id: "hq", label: "HQ", sub: "Command overview", group: "COMMAND" },
+  { id: "ops", label: "Ops", sub: "Scanners", group: "COMMAND" },
+  { id: "intel", label: "Intel", sub: "Stock research", group: "COMMAND" },
+  { id: "arena", label: "Arena", sub: "Paper trading", group: "COMMAND" },
+  { id: "drop", label: "Supply drop", sub: "Daily pick + vault", group: "PROGRESS" },
+  { id: "career", label: "Career", sub: "Rank & medals", group: "PROGRESS" },
+  { id: "armory", label: "Armory", sub: "All pro tools", group: "SYSTEM" },
+  { id: "loadout", label: "Loadout", sub: "Universe & filters", group: "SYSTEM" },
 ];
+const LEGACY: Record<string, Route> = { hall: "hq", missions: "ops", summon: "drop", oracle: "intel", fame: "career" };
 
 function parseHash(): [Route, string | undefined] {
-  const [r, a] = window.location.hash.replace("#/", "").split("/");
-  return [(MENU.some((m) => m.id === r) ? r : "hall") as Route, a ? decodeURIComponent(a) : undefined];
+  const [raw, a] = window.location.hash.replace("#/", "").split("/");
+  const r = LEGACY[raw] ?? raw;
+  return [(MENU.some((m) => m.id === r) ? r : "hq") as Route, a ? decodeURIComponent(a) : undefined];
+}
+
+function RankHex({ level }: { level?: number }) {
+  return (
+    <div className="rank-hex">
+      <svg viewBox="0 0 44 50"><polygon points="22,1 43,13 43,37 22,49 1,37 1,13" fill="#071016" stroke="#3be8ff" strokeWidth="1.5" /></svg>
+      <b>{level ?? "–"}</b>
+    </div>
+  );
 }
 
 function Shell() {
@@ -40,63 +56,66 @@ function Shell() {
 
   const go: Go = (r, a) => { window.location.hash = `/${r}${a ? "/" + encodeURIComponent(a) : ""}`; window.scrollTo({ top: 0, behavior: "smooth" }); };
   const p = st?.player;
-  const questsLeft = p ? p.quests.filter((x) => !x.done).length : 0;
+  const questsDone = p ? p.quests.filter((x) => x.done).length : 0;
+  const groups = Array.from(new Set(MENU.map((m) => m.group)));
 
   return (
     <div className="shell">
       <nav className="menu">
-        <div className="brand">
-          <svg className="logo" viewBox="0 0 64 64"><path d="M32 4l7 15 17 2-12.5 11.5 3.3 16.8L32 41 17.2 49.3l3.3-16.8L8 21l17-2z" fill="#f6cf6a" stroke="#9c7426" strokeWidth="2" /></svg>
-          <h1>FinVision<small>GUILD</small></h1>
-        </div>
-        <div className="menu-section">ADVENTURE</div>
-        {MENU.map((m) => (
-          <button key={m.id} className={`menu-item ${route === m.id ? "active" : ""}`} onClick={() => go(m.id)}>
-            <span className="ico">{m.ico}</span>
-            <span>{m.label}<div style={{ fontSize: ".68rem", opacity: .7, fontWeight: 600 }}>{m.sub}</div></span>
-            {m.id === "summon" && st?.free_summon && <span className="dot" />}
-          </button>
+        <div className="brand"><Logo /><h1>FinVision<small>// OPS CENTER</small></h1></div>
+        {groups.map((g) => (
+          <div key={g} style={{ display: "contents" }}>
+            <div className="menu-section">{g}</div>
+            {MENU.filter((m) => m.group === g).map((m) => (
+              <button key={m.id} className={`menu-item ${route === m.id ? "active" : ""}`} onClick={() => go(m.id)}>
+                <span className="ico">{ICONS[m.id]}</span>
+                <span><b>{m.label}</b><small>{m.sub}</small></span>
+                {m.id === "drop" && st?.free_summon && <span className="dot" />}
+              </button>
+            ))}
+          </div>
         ))}
-        <div className="menu-foot">
-          {st && <a href={st.classic_url} target="_blank" rel="noreferrer">📜 Classic tools (valuation, options, quant…)</a>}
-          Fake money & research only · not financial advice
-        </div>
+        <div className="menu-foot">PAPER MONEY + RESEARCH ONLY<br />NOT FINANCIAL ADVICE<br /><span style={{ color: "#3be8ff" }}>● {err ? "OFFLINE" : "LINK OK"}</span></div>
       </nav>
 
       <main className="main">
         <div className="page">
           <header className="hud">
-            <div className="lvl-gem"><div><small>LV</small>{p?.level ?? "–"}</div></div>
-            <div className="who">
-              <b>{p?.title ?? "Adventurer"}</b>
-              <div className="xpbar"><i style={{ width: `${Math.round((p?.progress ?? 0) * 100)}%` }} /></div>
-              <div className="xptext">{p ? (p.next_at ? `${p.xp.toLocaleString()} / ${p.next_at.toLocaleString()} XP` : `${p.xp.toLocaleString()} XP · max level`) : "Loading…"}</div>
+            <div className="rank">
+              <RankHex level={p?.level} />
+              <div className="who">
+                <div className="t">{p?.title ?? "Recruit"}</div>
+                <div className="xpbar"><i style={{ width: `${Math.round((p?.progress ?? 0) * 100)}%` }} /></div>
+                <div className="xptext">{p ? (p.next_at ? `${p.xp.toLocaleString()} / ${p.next_at.toLocaleString()} XP` : `${p.xp.toLocaleString()} XP · MAX`) : "—"}</div>
+              </div>
             </div>
-            <div className="stat-pill"><span>🔥</span><span><span className="k">STREAK</span>{p?.streak ?? 0}d</span></div>
-            <div className="stat-pill hide-sm"><span>🎯</span><span><span className="k">QUESTS</span>{p ? `${3 - questsLeft}/3` : "–"}</span></div>
-            <div className="stat-pill hide-sm"><span>🪙</span><span><span className="k">GOLD</span>{st?.arena.you ? `$${Math.round(st.arena.you.equity).toLocaleString()}` : "—"}</span></div>
-            <form className="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) { go("oracle", q.trim().toUpperCase()); setQ(""); } }}>
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔮 Ticker…" aria-label="Look up a stock" />
-              <button className="btn gold sm">Scry</button>
+            <div className="stat"><span className="k">STREAK</span><span className="v" style={{ color: "#ffb547" }}>{p?.streak ?? 0}D</span></div>
+            <div className="stat hide-sm"><span className="k">OBJECTIVES</span><span className="v">{p ? `${questsDone}/3` : "–"}</span></div>
+            <div className="stat hide-sm"><span className="k">PAPER EQUITY</span><span className="v">{st?.arena.you ? `$${Math.round(st.arena.you.equity).toLocaleString()}` : "—"}</span></div>
+            <form className="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) { go("intel", q.trim().toUpperCase()); setQ(""); } }}>
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="TICKER" aria-label="Look up a stock" />
+              <button className="btn primary sm">Intel</button>
             </form>
           </header>
 
-          {err && <div className="panel err">Can't reach the guild server: {err}. Is <code>Start FinVision.bat</code> still running?</div>}
+          {err && <div className="panel"><span className="err mono">LINK DOWN:</span> {err}. Is <code>Start FinVision.bat</code> still running?</div>}
           <AnimatePresence mode="wait">
-            <motion.div key={route + (arg ?? "")} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.25 }}>
-              {route === "hall" && <GuildHall st={st} go={go} reload={reload} />}
-              {route === "summon" && <Summon st={st} reload={reload} go={go} />}
-              {route === "missions" && <Missions go={go} initial={arg} reload={reload} />}
-              {route === "oracle" && <Oracle ticker={arg} go={go} aiEnabled={!!st?.ai_enabled} />}
+            <motion.div key={route + (arg ?? "")} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+              {route === "hq" && <HQ st={st} go={go} />}
+              {route === "ops" && <Ops go={go} initial={arg} reload={reload} />}
+              {route === "drop" && <Drop st={st} reload={reload} go={go} />}
+              {route === "intel" && <Intel ticker={arg} go={go} aiEnabled={!!st?.ai_enabled} classic={(s) => go("armory", s)} />}
               {route === "arena" && <Arena go={go} reload={reload} initialTicker={arg} />}
-              {route === "fame" && <HallOfFame player={p ?? null} />}
+              {route === "career" && <Career player={p ?? null} />}
+              {route === "armory" && <Armory slug={arg} classicUrl={st?.classic_url} go={(s) => go("armory", s)} />}
+              {route === "loadout" && <LoadoutPage />}
             </motion.div>
           </AnimatePresence>
         </div>
       </main>
 
       <nav className="mobile-nav">
-        {MENU.map((m) => (<button key={m.id} className={route === m.id ? "active" : ""} onClick={() => go(m.id)}><span>{m.ico}</span>{m.label.split(" ")[0]}</button>))}
+        {MENU.map((m) => (<button key={m.id} className={route === m.id ? "active" : ""} onClick={() => go(m.id)}>{ICONS[m.id]}{m.label.split(" ")[0]}</button>))}
       </nav>
     </div>
   );
@@ -106,7 +125,7 @@ export default function App() {
   return (
     <EventsProvider>
       <Backdrop />
-      <div className="vignette" />
+      <div className="scanlines" />
       <Shell />
     </EventsProvider>
   );

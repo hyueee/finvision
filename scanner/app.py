@@ -150,7 +150,15 @@ def main():
                   page(_quant_lab_tab, "Quant Lab", "🧮", "quant-lab"),
                   page(_watchlist_settings_tab, "Settings", "⚙️", "settings")],
     }
-    current = st.navigation(sections, position="sidebar")
+    # Opened inside the game's Armory (iframe with ?fv=game): the game shell is the navigation,
+    # so hide Classic's own sidebar, check-in and player card.
+    if st.query_params.get("fv") == "game":
+        st.session_state["_fv_embedded"] = True
+    embedded = st.session_state.get("_fv_embedded", False)
+    current = st.navigation(sections, position="hidden" if embedded else "sidebar")
+    if embedded:
+        current.run()
+        return
     game_ui.daily_checkin()
 
     with st.sidebar:

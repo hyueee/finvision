@@ -43,9 +43,23 @@ def _run_research(ticker: str, mode: str) -> dict:
     from app.research.report_builder import build_markdown_report, build_txt_report
     from app.research.outputs import save_outputs
 
-    src = YFinanceSource(ticker)
-    raw = fetch_all(ticker)
-    hist = src.get_history(period="1y", interval="1d")
+    from concurrent.futures import ThreadPoolExecutor
+    from app.shared.data_sources import get_daily_history
+
+    src = YFinanceSource.shared(ticker)
+    bench = "^KLSE" if ticker.upper().endswith(".KL") else "SPY"
+    # independent network calls run side by side instead of one after another
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_info = pool.submit(src.get_info)
+        f_hist = pool.submit(src.get_history, "1y", "1d")
+        f_event = pool.submit(fetch_events, ticker)
+        f_filing = pool.submit(fetch_sec_filings, ticker)
+        pool.submit(get_daily_history, bench, period="3mo")
+        f_info.result(); hist = f_hist.result()
+        raw = fetch_all(ticker)
+        event, filing = f_event.result(), f_filing.result()
+        peer_tickers = get_peers(ticker, raw.get("sector", ""))
+        f_peers = pool.submit(fetch_peer_data, peer_tickers)
 
     market_metrics = compute_market_metrics(ticker, raw, hist)
     raw.update(market_metrics)
@@ -55,14 +69,11 @@ def _run_research(ticker: str, mode: str) -> dict:
     fundamentals = extract_fundamentals(raw)
     raw.update(fundamentals)
 
-    event = fetch_events(ticker)
     raw["has_upcoming_earnings"] = event.has_upcoming_earnings
     raw["earnings_date"] = str(event.earnings_date) if event.earnings_date else None
     raw["days_to_earnings"] = event.days_to_earnings
     raw["event_tag"] = event.event_tag
     raw["event_note"] = event.event_note
-
-    filing = fetch_sec_filings(ticker)
 
     scores = compute_scores(raw, mode)
     bucket, hint, thesis, inv_note, regime = classify_investment_bucket(raw, scores)
@@ -75,9 +86,7 @@ def _run_research(ticker: str, mode: str) -> dict:
         "total_score": scores.total_score, "signal_quality": scores.signal_quality,
     })
 
-    sector = raw.get("sector", "")
-    peer_tickers = get_peers(ticker, sector)
-    peers_df = fetch_peer_data(peer_tickers)
+    peers_df = f_peers.result()
     peer_narrative = peer_comparison(ticker, raw, peers_df)
 
     analysis_dict = {

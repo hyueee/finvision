@@ -440,6 +440,9 @@ def get_universe(scanner_type: str, market: str | None = None) -> list:
     """Default scan universe, filtered to the user's market focus (US by default)."""
     from app.shared.prefs import in_focus, market_focus
     focus = (market or market_focus()).upper()
+    if focus == "US" and scanner_type in ("swing", "intraday", "longterm", "us", "predictive"):
+        from app.shared.marketdata import universe
+        return universe()  # S&P 500 + ETFs by default (Loadout setting), prescreened at scan time
     return [s for s in _UNIVERSE_MAP.get(scanner_type, _SWING) if in_focus(s, focus)]
 
 

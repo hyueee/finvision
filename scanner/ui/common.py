@@ -36,11 +36,12 @@ def get_scan_list(scanner_type: str) -> tuple:
     Returns (symbols, source_label).
     Uses watchlist.txt if it has content, otherwise falls back to market universe.
     """
-    wl = load_watchlist()
-    if wl:
-        return wl, f"watchlist ({len(wl)} symbols)"
+    from app.shared.marketdata import filters
+    f = filters()
     universe = get_universe(scanner_type)
-    return universe, f"market universe ({len(universe)} symbols)"
+    label = {"sp500_etf": "S&P 500 + ETFs", "sp500": "S&P 500", "etf": "ETFs", "watchlist": "watchlist"}.get(f["universe"], "universe")
+    return universe, (f"{label} ({len(universe)} symbols) · liquidity filter: price ≥ ${f['min_price']:g}, "
+                      f"avg $ volume ≥ ${f['min_dollar_vol_m']:g}M" + (f", rel volume ≥ {f['min_rel_vol']:g}×" if f["min_rel_vol"] else ""))
 
 
 def save_watchlist(symbols: list):

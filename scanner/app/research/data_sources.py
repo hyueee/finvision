@@ -9,6 +9,20 @@ from app.shared.parallel import ttl_cache
 
 
 class YFinanceSource:
+    _SHARED: dict = {}
+
+    @classmethod
+    def shared(cls, ticker: str) -> "YFinanceSource":
+        """One source per ticker for 5 minutes, so the research steps reuse info/history."""
+        import time
+        key = ticker.upper()
+        hit = cls._SHARED.get(key)
+        if hit and time.time() - hit[0] < 300:
+            return hit[1]
+        src = cls(key)
+        cls._SHARED[key] = (time.time(), src)
+        return src
+
     def __init__(self, ticker: str):
         self.ticker = ticker.upper()
         self._ticker_obj = None
@@ -64,10 +78,14 @@ class YFinanceSource:
 
 @ttl_cache(900)
 def fetch_all(ticker: str) -> dict:
-    src = YFinanceSource(ticker)
+    src = YFinanceSource.shared(ticker)
     info = src.get_info()
     hist_1y = src.get_history(period="1y", interval="1d")
-    hist_60d = src.get_history(period="60d", interval="1d")
+    if hist_1y is not None and not hist_1y.empty:  # 60 calendar days, sliced instead of a second request
+        cutoff = hist_1y.index.max() - pd.Timedelta(days=60)
+        hist_60d = hist_1y[hist_1y.index > cutoff]
+    else:
+        hist_60d = src.get_history(period="60d", interval="1d")
 
     result: dict = {}
 

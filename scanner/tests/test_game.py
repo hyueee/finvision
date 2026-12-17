@@ -14,7 +14,7 @@ class GameTests(unittest.TestCase):
     def test_levels(self):
         self.assertEqual(game.level_info(0)["level"], 1)
         self.assertEqual(game.level_info(99)["level"], 1)
-        self.assertEqual(game.level_info(100)["title"], "Chart Reader")
+        self.assertEqual(game.level_info(100)["title"], "Operator")
         self.assertAlmostEqual(game.level_info(200)["progress"], 0.5)
         self.assertIsNone(game.level_info(10_000)["next_at"])
 

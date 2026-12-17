@@ -1,4 +1,4 @@
-// Thin client for the FinVision Guild API (scanner/game_server.py).
+// Thin client for the FinVision OPS API (scanner/game_server.py).
 export type GameEvent = { kind: "xp" | "quest" | "achievement" | "level_up"; text: string; amount?: number; desc?: string };
 
 export type Card = {
@@ -26,6 +26,7 @@ export type State = {
   classic_url: string; free_summon: boolean; arena: Arena; ai_enabled: boolean;
   missions: Record<string, { count: number; scanned_at: string | null; label: string }>;
 };
+export type Loadout = { universe: string; min_price: number; min_dollar_vol_m: number; min_rel_vol: number; counts?: Record<string, number> };
 export type Mood = "happy" | "neutral" | "worried" | "excited";
 export type Job<T = any> = { id: string; status: "running" | "done" | "error"; progress: number; label: string; result: T | null; error: string | null };
 
@@ -60,6 +61,8 @@ export const api = {
   refresh: () => req<{ events: GameEvent[]; arena: Arena }>("/api/arena/refresh", "POST"),
   claudeStep: () => req<{ job: string }>("/api/arena/claude-step", "POST"),
   replay: (days: number, n: number) => req<{ job: string }>(`/api/arena/replay?days=${days}&n=${n}`, "POST"),
+  loadout: () => req<Loadout>("/api/loadout"),
+  setLoadout: (l: Partial<Loadout>) => req<Loadout>("/api/loadout", "POST", l),
   job: <T,>(id: string) => req<Job<T>>(`/api/jobs/${id}`),
 };
 

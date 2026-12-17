@@ -86,10 +86,23 @@ def scan_symbol(symbol: str, mode: str, daily_df: pd.DataFrame | None = None,
         raise  # recorded with its reason in the scan report
 
 
+NO_EVENT = {"has_upcoming_earnings": False, "earnings_date": None, "days_to_earnings": None,
+            "event_tag": "UNKNOWN", "event_note": ""}
+EVENT_CHECK_TOP = 80  # earnings can only lower a score, so only the leaders need the lookup
+
+
 def run_scan(watchlist: list, mode: str, progress_cb=None) -> pd.DataFrame:
-    results, report = parallel_map(lambda sym: scan_symbol(sym, mode), watchlist, progress_cb)
+    from app.shared.marketdata import prepare_scan
+    watchlist = prepare_scan(list(watchlist))
+    results, report = parallel_map(lambda sym: scan_symbol(sym, mode, event=NO_EVENT), watchlist, progress_cb)
     if not results:
         return attach_report(pd.DataFrame(), report)
+
+    results.sort(key=lambda r: r.get("total_score", 0), reverse=True)
+    top = [r["symbol"] for r in results[:EVENT_CHECK_TOP] if r.get("symbol")]
+    rescored, _ = parallel_map(lambda sym: scan_symbol(sym, mode), top)
+    by_sym = {r["symbol"]: r for r in rescored if r}
+    results = [by_sym.get(r.get("symbol"), r) for r in results]
 
     df = pd.DataFrame(results)
 

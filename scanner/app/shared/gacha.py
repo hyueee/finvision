@@ -18,20 +18,20 @@ from datetime import date
 COLLECTION_PATH = os.path.join("data", "collection.json")
 
 RARITIES = [  # (code, min score, stars, colour, summon weight)
-    ("SSR", 85, 5, "#f6cf6a", 3),
-    ("SR", 75, 4, "#c084fc", 12),
-    ("R", 65, 3, "#60a5fa", 30),
-    ("N", 50, 2, "#4ade80", 35),
-    ("C", -1, 1, "#94a3b8", 20),
+    ("SSR", 85, 5, "#ffb547", 3),   # shown as tier S · Legendary
+    ("SR", 75, 4, "#c77dff", 12),   # A · Epic
+    ("R", 65, 3, "#3be8ff", 30),    # B · Rare
+    ("N", 50, 2, "#2ee59d", 35),    # C · Uncommon
+    ("C", -1, 1, "#7b8794", 20),    # D · Common
 ]
 
 # Setup buckets become RPG classes, so cards read like heroes.
 CLASSES = {  # checked in order; first substring match wins
-    "BREAKOUT": "Vanguard", "MOMENTUM": "Berserker", "PULLBACK": "Ranger",
-    "TREND_CONTINUATION": "Paladin", "REVERSAL": "Rogue", "EVENT": "Oracle",
-    "UNUSUAL_VOLUME": "Scout", "GAP": "Lancer", "COMPOUNDER": "Sage", "QUALITY": "Sage",
-    "GROWTH_AT_REASONABLE": "Summoner", "GROWTH": "Summoner", "OVERVALUED": "Cursed Knight",
-    "TURNAROUND": "Phoenix", "DIVIDEND": "Cleric", "INCOME": "Cleric", "VALUE": "Merchant",
+    "BREAKOUT": "Breacher", "MOMENTUM": "Striker", "PULLBACK": "Sniper",
+    "TREND_CONTINUATION": "Vanguard", "REVERSAL": "Ghost", "EVENT": "Catalyst",
+    "UNUSUAL_VOLUME": "Recon", "GAP": "Interceptor", "COMPOUNDER": "Sentinel", "QUALITY": "Sentinel",
+    "GROWTH_AT_REASONABLE": "Accelerator", "GROWTH": "Accelerator", "OVERVALUED": "Overextended",
+    "TURNAROUND": "Phoenix", "DIVIDEND": "Anchor", "INCOME": "Anchor", "VALUE": "Deep Value",
 }
 
 
@@ -45,15 +45,15 @@ def rarity(score) -> dict:
     for code, floor, stars, colour, _ in RARITIES:
         if s >= floor:
             return {"code": code, "stars": stars, "colour": colour}
-    return {"code": "C", "stars": 1, "colour": "#94a3b8"}
+    return {"code": "C", "stars": 1, "colour": "#7b8794"}
 
 
 def hero_class(setup) -> str:
-    key = str(setup or "").upper()
+    key = str(setup or "").upper().replace(" ", "_")
     for k, v in CLASSES.items():
         if k in key:
             return v
-    return "Adventurer"
+    return "Operative"
 
 
 def card(symbol: str, score, setup=None, scanner: str = "", price=None, extra: dict | None = None) -> dict:

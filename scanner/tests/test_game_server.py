@@ -77,7 +77,7 @@ class GameServerTests(unittest.TestCase):
 
     def test_mission_cards_and_unknown(self):
         m = self.c.get("/api/missions/swing").json()
-        self.assertEqual(m["cards"][0]["class"], "Vanguard")
+        self.assertEqual(m["cards"][0]["class"], "Breacher")
         self.assertEqual(self.c.get("/api/missions/nope").status_code, 404)
 
     def test_spa_fallback(self):

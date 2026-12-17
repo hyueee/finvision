@@ -13,22 +13,32 @@ No API key is required for the scanners. AI summaries and alerts are optional an
 
 ## Quick start on Windows
 
-Double-click **`Start FinVision.bat`**. The first run creates the Python environment and installs packages (about 5 minutes). Every start after that pulls the latest version from GitHub and opens **FinVision Guild** at http://localhost:8600. The **Classic** dashboard runs alongside it at http://localhost:8501. Close the black window to stop both.
+Double-click **`Start FinVision.bat`**. The first run creates the Python environment and installs packages (about 5 minutes). Every start after that pulls the latest version from GitHub and opens **FinVision OPS** at http://localhost:8600. The **Classic** dashboard runs alongside it at http://localhost:8501. Close the black window to stop both.
 
-## ⚔️ FinVision Guild (game client)
+## 🎯 FinVision OPS (game client)
 
-A fantasy-JRPG front end built with React and three.js, served by `scanner/game_server.py` (FastAPI). It reuses all of FinVision's engines.
+A dark tactical-ops front end built with React and three.js, served by `scanner/game_server.py` (FastAPI). It looks like a game, but every Classic tool is reachable from inside it.
 
 | Screen | What it does |
 | --- | --- |
-| 🏰 Guild Hall | Home: Mira the guild oracle reacts to the market, quest log, market tiles, today's top hero cards |
-| 🎴 Summon | Daily gacha: a 3D summoning circle reveals a hero card from your latest scans; your hero album |
-| 🗡️ Missions | Run the Swing, Intraday and Long-term scanners; results as hero cards you filter by rarity and class |
-| 🔮 Oracle | Full stock research: hero card, stat hexagon, price chart, prophecy, ledger, SWOT, optional AI summary |
-| ⚔️ Arena | You vs Claude's bot with fake money, live scoreboard against the S&P 500, plus 60-day replays |
-| 🏆 Hall of Fame | Level, XP, streak, badges and ranks |
+| HQ | Market tape (S&P 500, Nasdaq 100, Russell 2000, Dow, VIX), ARIA's market brief, daily objectives, priority targets |
+| Ops | Run the Swing, Intraday and Long-term scanners; results as tier cards or a sortable table |
+| Intel | Full stock research: score radar, price chart, thesis, fundamentals, risk flags, SWOT, optional AI summary |
+| Arena | You vs Claude's bot with paper money, live scoreboard against the S&P 500, plus 60-day walk-forward replays |
+| Supply drop | Daily random pick from your latest ops, and your vault of collected tickers |
+| Career | Rank, XP, streak and medals |
+| Armory | Every Classic page (valuation lab, options, quant lab, confluence, predictive, earnings, news, portfolio…) embedded in the game |
+| Loadout | Scan universe and liquidity filters |
 
-**Rarity** is a fun label for the 0-100 scanner score: SSR ★★★★★ is 85+, SR 75-84, R 65-74, N 50-64, C below 50. Setups become hero classes (Breakout = Vanguard, Momentum = Berserker, Pullback = Ranger, Quality = Sage…). Rarity is not a buy signal.
+**Tiers** label the 0-100 score: S (Legendary) 85+, A (Epic) 75-84, B (Rare) 65-74, C (Uncommon) 50-64, D (Common) below 50. Setups become roles (Breakout = Breacher, Momentum = Striker, Pullback = Sniper, Quality = Sentinel…). A tier is a score bucket, not a buy signal.
+
+### Faster scans
+
+- **Universe:** S&P 500 constituents (bundled snapshot, refreshed weekly) plus ~65 liquid ETFs. Malaysian stocks are excluded in US focus.
+- **Bulk download:** daily prices for the whole universe come from a few batched `yf.download` calls instead of one request per stock.
+- **Liquidity prescreen (Loadout):** min price (default $5), min 20-day average dollar volume (default $20M), optional min relative volume (e.g. 1.5× for stocks in play). Illiquid names are dropped before scoring.
+- **Earnings lookups** only for the top 80 swing candidates (an upcoming report can only lower a score).
+- **Day-long disk cache** for fundamentals and earnings dates in `scanner/data/cache`; Intel runs its network calls in parallel.
 
 The built client is committed in `game-client/dist`, so you don't need Node. To change the client: `cd game-client && npm install && npm run dev` (proxies the API on :8600), then `npm run build`.
 
@@ -215,7 +225,7 @@ scanner/
     shared/notify.py    Telegram / Discord / email delivery
     shared/ai.py        Anthropic / Gemini summaries
     paper/              Paper-trading engine, live account and replay
-  game_server.py      FinVision Guild API + static game client (port 8600)
+  game_server.py      FinVision OPS API + static game client (port 8600)
 game-client/          React + three.js game client (src/) and its build (dist/)
   tests/              Offline unit tests (no network needed)
   data/outputs/       Locally saved scan results (gitignored)
