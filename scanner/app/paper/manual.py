@@ -99,8 +99,8 @@ def return_since(curve: list[dict], start: str, key: str = "equity") -> float | 
 def scoreboard(you: dict, claude: dict | None) -> list[dict]:
     """Rows for You, Claude and SPY since your account started, best first."""
     start = you.get("created") or (you["equity_curve"][0]["date"] if you["equity_curve"] else date.today().isoformat())
-    s = engine.stats(you)
-    rows = [{"name": "You", "icon": "🧑", "return_pct": s["return_pct"]}]
+    start_cash = engine.BotConfig.from_dict(you["config"]).starting_cash
+    rows = [{"name": "You", "icon": "🧑", "return_pct": (engine.equity(you, {}) / start_cash - 1) * 100}]
     if claude and claude.get("equity_curve"):
         r = return_since(claude["equity_curve"], start)
         if r is not None:

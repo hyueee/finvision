@@ -1,12 +1,34 @@
-# FinVision look & feel. Light or dark follows your system setting.
+# FinVision · Fantasy JRPG theme (royal navy + gold). Dark only.
 [client]
 toolbarMode = "minimal"          # hide Deploy and developer menus
 
 [browser]
 gatherUsageStats = false
 
-[theme.light]
-primaryColor = "#7c3aed"
+[theme]
+base = "dark"
+primaryColor = "#e8b64c"                 # guild gold
+backgroundColor = "#0a1230"              # royal navy
+secondaryBackgroundColor = "#141f47"     # panel navy
+textColor = "#f1e6c8"                    # parchment
+linkColor = "#f6cf6a"
+borderColor = "#3a3f6b"
+showWidgetBorder = true
+baseRadius = "10px"
+buttonRadius = "12px"
+font = "Nunito:https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap"
+headingFont = "Cinzel:https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&display=swap"
+headingFontWeights = [800, 700, 700, 700, 600, 600]
+metricValueFontWeight = 700
+greenColor = "#4ade80"
+redColor = "#fb7185"
+blueColor = "#60a5fa"
+violetColor = "#c084fc"
+yellowColor = "#facc15"
+dataframeHeaderBackgroundColor = "#1b2858"
+chartCategoricalColors = ["#e8b64c", "#60a5fa", "#c084fc", "#4ade80", "#fb7185", "#22d3ee", "#f97316", "#a3e635", "#f472b6", "#94a3b8"]
+chartSequentialColors = ["#1b2858", "#26407a", "#355c9c", "#4b7bb8", "#6f9bcc", "#9ab8d6", "#c9cfa8", "#e3c574", "#eab752", "#e8b64c"]
 
-[theme.dark]
-primaryColor = "#a78bfa"
+[theme.sidebar]
+backgroundColor = "#070d24"
+secondaryBackgroundColor = "#111a3d"

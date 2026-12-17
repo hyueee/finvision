@@ -1,6 +1,11 @@
 @echo off
-rem Double-click to start FinVision. Close this window to stop it.
-cd /d "%~dp0"
+rem Run from a temp copy so "git pull" can safely update this file while it runs.
+if /i not "%~1"=="--run" (
+  copy /y "%~f0" "%TEMP%\finvision_start.bat" >nul
+  "%TEMP%\finvision_start.bat" --run "%~dp0."
+)
+rem Double-click to start FinVision Guild (game) + Classic tools. Close this window to stop.
+cd /d "%~2"
 title FinVision
 
 if not exist ".venv\Scripts\python.exe" (
@@ -41,8 +46,11 @@ if errorlevel 1 (
 )
 
 echo.
-echo FinVision is starting at http://localhost:8501
-echo Keep this window open while you use it. Close it to stop FinVision.
+echo FinVision Guild is starting at http://localhost:8600
+echo Classic tools run in the background at http://localhost:8501
+echo Keep this window open while you play. Close it to stop FinVision.
 echo.
-python -m streamlit run "scanner\app.py" --browser.gatherUsageStats false
+start "FinVision Classic" /min python -m streamlit run "scanner\app.py" --server.headless true --browser.gatherUsageStats false
+python "scanner\game_server.py"
+taskkill /FI "WINDOWTITLE eq FinVision Classic*" /T /F >nul 2>&1
 pause

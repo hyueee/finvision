@@ -13,7 +13,24 @@ No API key is required for the scanners. AI summaries and alerts are optional an
 
 ## Quick start on Windows
 
-Double-click **`Start FinVision.bat`**. The first run creates the Python environment and installs packages (about 5 minutes). Every start after that pulls the latest version from GitHub and opens FinVision in your browser. Close the black window to stop it.
+Double-click **`Start FinVision.bat`**. The first run creates the Python environment and installs packages (about 5 minutes). Every start after that pulls the latest version from GitHub and opens **FinVision Guild** at http://localhost:8600. The **Classic** dashboard runs alongside it at http://localhost:8501. Close the black window to stop both.
+
+## ⚔️ FinVision Guild (game client)
+
+A fantasy-JRPG front end built with React and three.js, served by `scanner/game_server.py` (FastAPI). It reuses all of FinVision's engines.
+
+| Screen | What it does |
+| --- | --- |
+| 🏰 Guild Hall | Home: Mira the guild oracle reacts to the market, quest log, market tiles, today's top hero cards |
+| 🎴 Summon | Daily gacha: a 3D summoning circle reveals a hero card from your latest scans; your hero album |
+| 🗡️ Missions | Run the Swing, Intraday and Long-term scanners; results as hero cards you filter by rarity and class |
+| 🔮 Oracle | Full stock research: hero card, stat hexagon, price chart, prophecy, ledger, SWOT, optional AI summary |
+| ⚔️ Arena | You vs Claude's bot with fake money, live scoreboard against the S&P 500, plus 60-day replays |
+| 🏆 Hall of Fame | Level, XP, streak, badges and ranks |
+
+**Rarity** is a fun label for the 0-100 scanner score: SSR ★★★★★ is 85+, SR 75-84, R 65-74, N 50-64, C below 50. Setups become hero classes (Breakout = Vanguard, Momentum = Berserker, Pullback = Ranger, Quality = Sage…). Rarity is not a buy signal.
+
+The built client is committed in `game-client/dist`, so you don't need Node. To change the client: `cd game-client && npm install && npm run dev` (proxies the API on :8600), then `npm run build`.
 
 ## Run locally (Windows PowerShell)
 
@@ -198,6 +215,8 @@ scanner/
     shared/notify.py    Telegram / Discord / email delivery
     shared/ai.py        Anthropic / Gemini summaries
     paper/              Paper-trading engine, live account and replay
+  game_server.py      FinVision Guild API + static game client (port 8600)
+game-client/          React + three.js game client (src/) and its build (dist/)
   tests/              Offline unit tests (no network needed)
   data/outputs/       Locally saved scan results (gitignored)
 ```

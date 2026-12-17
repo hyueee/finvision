@@ -18,22 +18,20 @@ PLAYER_PATH = os.path.join("data", "player.json")
 # score reflects regular use, not button mashing.
 XP = {
     "daily_login": 10, "scan": 25, "research": 15, "paper_step": 20, "replay": 30,
-    "trade": 10, "ai_summary": 5, "ai_brief": 5, "earnings": 5, "news": 5,
+    "trade": 10, "ai_summary": 5, "ai_brief": 5, "earnings": 5, "news": 5, "summon": 10,
 }
 DAILY_CAP = {"scan": 4, "research": 5, "trade": 10, "replay": 3, "paper_step": 1, "ai_summary": 5,
-             "ai_brief": 1, "earnings": 1, "news": 1}
+             "ai_brief": 1, "earnings": 1, "news": 1, "summon": 1}
 QUEST_BONUS = 25
 ALL_QUESTS_BONUS = 50
 
 QUEST_POOL = {
-    "scan": "Run any scanner",
-    "research": "Research a stock in Stock Analysis",
-    "paper_step": "Run Claude's daily step",
-    "replay": "Run a Paper Trading replay",
-    "trade": "Make a trade in your own paper account",
-    "earnings": "Check the earnings calendar",
-    "news": "Read the latest news",
-    "ai_brief": "Get the AI market brief",
+    "scan": "Complete a mission (run a scanner)",
+    "research": "Consult the Oracle about a stock",
+    "paper_step": "Give Claude's bot its daily turn",
+    "replay": "Run a time-trial replay",
+    "trade": "Make a trade in the Arena",
+    "summon": "Do your daily summon",
 }
 
 LEVELS = [  # (cumulative XP needed, title)
@@ -55,6 +53,8 @@ ACHIEVEMENTS = {
     "streak_7": ("🌋", "Unstoppable", "7-day streak"),
     "quests_all": ("✅", "Quest Master", "Finish all 3 daily quests in one day"),
     "level_5": ("👑", "Risk Manager", "Reach level 5"),
+    "lucky_star": ("🌟", "Lucky Star", "Summon an SSR card"),
+    "collector": ("📚", "Collector", "Collect 20 different cards"),
 }
 
 
@@ -189,6 +189,10 @@ def award(action: str, player: dict | None = None, today: str | None = None,
         events += _unlock(player, "five_wins", today)
     if ctx.get("beat_spy"):
         events += _unlock(player, "beat_spy", today)
+    if ctx.get("ssr"):
+        events += _unlock(player, "lucky_star", today)
+    if (ctx.get("collection_size") or 0) >= 20:
+        events += _unlock(player, "collector", today)
     if ctx.get("beat_claude"):
         events += _unlock(player, "beat_claude", today)
 
