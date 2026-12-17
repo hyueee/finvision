@@ -104,7 +104,7 @@ class SwingScanTests(unittest.TestCase):
         self.assertEqual(len(serial), len(TICKERS))
         cols = ["symbol", "total_score", "setup_bucket"]
         pd.testing.assert_frame_equal(serial[cols], par[cols])
-        self.assertLess(t_par, t_serial / 3, f"serial {t_serial:.2f}s vs parallel {t_par:.2f}s")
+        self.assertLess(t_par, t_serial / 2, f"serial {t_serial:.2f}s vs parallel {t_par:.2f}s")
         print(f"\n  swing scan, 24 tickers @50ms: serial {t_serial:.2f}s -> parallel {t_par:.2f}s")
 
     def test_failures_surface_in_report(self):

@@ -1,0 +1,12 @@
+# FinVision look & feel. Light or dark follows your system setting.
+[client]
+toolbarMode = "minimal"          # hide Deploy and developer menus
+
+[browser]
+gatherUsageStats = false
+
+[theme.light]
+primaryColor = "#7c3aed"
+
+[theme.dark]
+primaryColor = "#a78bfa"

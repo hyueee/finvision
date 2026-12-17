@@ -19,6 +19,7 @@ from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_D
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
 from ui.common import _render_inline_chart, get_scan_list, show_scan_report
+from ui.filters import filters_longterm
 
 
 def _lt_run_section(run_fn, mode: str, scan_list: list, scan_source: str) -> pd.DataFrame | None:
@@ -146,6 +147,7 @@ def _lt_overview(df: pd.DataFrame):
 
 
 def _lt_explorer(df: pd.DataFrame):
+    filters_longterm()
     if df.empty:
         st.info("No results yet.")
         return
@@ -351,7 +353,7 @@ def _longterm_scanner_section(run_fn):
 
     col1, col2, col3 = st.columns([2, 1, 1])
     with col1:
-        mode = st.selectbox("Investor Mode", LONGTERM_MODES,
+        mode = st.selectbox("Investor style", LONGTERM_MODES, format_func=lambda m: str(m).replace("_mode", "").replace("_", " ").capitalize(),
                             index=LONGTERM_MODES.index(LONGTERM_DEFAULT) if LONGTERM_DEFAULT in LONGTERM_MODES else 0,
                             key="mode_longterm")
     with col2:

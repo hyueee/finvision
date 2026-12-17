@@ -736,6 +736,8 @@ def _coach_tab():
                 try:
                     res = _coach_run(t)
                     st.session_state["_coach_result"] = res
+                    from ui.game_ui import track
+                    track("research")
                     s = res["scores"]
                     st.success(
                         f"Ready! **{res['raw'].get('company_name', t)}** — "
@@ -1007,6 +1009,8 @@ def _research_report_tab():
                 try:
                     result = _run_research(t, m)
                     st.session_state["_rr_result"] = result
+                    from ui.game_ui import track
+                    track("research")
                     raw = result["raw"]
                     co_name = raw.get("company_name", t)
                     scores = result["scores"]

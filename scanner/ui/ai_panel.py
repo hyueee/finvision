@@ -46,6 +46,8 @@ def stock_ai_card(raw: dict, scores, confidence: dict, key: str):
         with st.spinner("Writing summary..."):
             try:
                 st.session_state[state_key] = ai.summarize_stock(ai.stock_facts(raw, scores, confidence))
+                from ui.game_ui import track
+                track("ai_summary")
             except ai.AIError as exc:
                 st.error(f"AI summary failed: {exc}")
                 return
@@ -75,6 +77,8 @@ def market_ai_card(facts: dict, key: str = "today"):
         with st.spinner("Writing brief..."):
             try:
                 st.session_state[state_key] = ai.summarize_market(facts)
+                from ui.game_ui import track
+                track("ai_brief")
             except ai.AIError as exc:
                 st.error(f"AI brief failed: {exc}")
                 return

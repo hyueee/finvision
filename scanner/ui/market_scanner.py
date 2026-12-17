@@ -19,6 +19,7 @@ from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_D
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
 from ui.common import show_scan_report
+from ui.filters import filters_market_my, filters_market_us
 
 
 def _market_scanner_tab(market: str = "US"):
@@ -49,6 +50,7 @@ def _market_scanner_tab(market: str = "US"):
     st.caption(f"Scans {label} stocks, ranks opportunities, detects sector rotation and unusual activity.")
     st.warning("⚠️ All alerts are research references only — not buy/sell signals. Always do your own research.")
 
+    (filters_market_us() if market == "US" else filters_market_my())
     sel_sector   = st.session_state.get(f"ms_{mk}_sector",      "")
     sel_alert    = st.session_state.get(f"ms_{mk}_alert_cat",   "All")
     sel_rating   = st.session_state.get(f"ms_{mk}_rating",      "All")

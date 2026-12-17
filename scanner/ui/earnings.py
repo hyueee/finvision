@@ -23,6 +23,8 @@ from ui import charts
 
 
 def _earnings_calendar_tab():
+    from ui.game_ui import track
+    track("earnings")
     from app.shared.earnings_calendar import get_upcoming_earnings
     from app.shared.universe import get_universe
 

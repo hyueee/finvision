@@ -11,6 +11,10 @@ FinVision is a local financial-research dashboard for US equities (Bursa Malaysi
 
 No API key is required for the scanners. AI summaries and alerts are optional and configured in `.env` (see below).
 
+## Quick start on Windows
+
+Double-click **`Start FinVision.bat`**. The first run creates the Python environment and installs packages (about 5 minutes). Every start after that pulls the latest version from GitHub and opens FinVision in your browser. Close the black window to stop it.
+
 ## Run locally (Windows PowerShell)
 
 From the project directory:
@@ -59,6 +63,9 @@ python -m streamlit run scanner/app.py
 
 ## Using the dashboard
 
+- Pages are grouped in the sidebar: **Start**, **Play**, **Scanners**, **Market** and **Tools**. Look up any stock from the search box under your level card.
+- Each scanner's filters sit in a **🔍 Filter & sort results** panel on its own page.
+- Light or dark follows your system setting, and the layout adapts to phone screens.
 - Start on **Today**: index snapshot, top ideas across every scanner, setup mix, sector map, risk radar and an optional AI market brief.
 - **Stock Analysis → Professional Research** shows score and data-confidence gauges, a factor radar, the 52-week range, and a price chart with support, resistance and the research entry zone, plus an optional AI summary.
 - **Settings → Market Focus** picks **US only** (default), **Bursa Malaysia only** or **both**. It sets every scanner's default universe and hides the Malaysia tabs when US is selected.
@@ -69,6 +76,17 @@ python -m streamlit run scanner/app.py
 - The **Today → Risk Radar** consolidates “Avoid for Now” warnings, daily risk changes, and safer same-sector comparisons from saved scanner results. It is a research caution tool, not a sell signal.
 - Scans fetch tickers in parallel (8 at a time) and cache Yahoo responses for 2–60 minutes, so re-running a scan or switching tabs is near-instant. Each scan shows how many tickers succeeded and lists any that failed, with the reason.
 - Results are saved locally under `scanner/data/outputs/` for later viewing, whichever folder you launch from. If you have older results in a top-level `data/` folder, move its contents into `scanner/data/`.
+
+## 🎮 Game mode
+
+FinVision tracks your progress like a game:
+
+- **XP and levels** (Rookie → Legend) for scanning, researching, trading and checking in. Each action pays XP a limited number of times a day.
+- **Daily streak 🔥** and **3 daily quests**, with bonus XP for finishing all three.
+- **12 badges** on the **Achievements** page, such as Beat the Market, Beat Claude, Hot Hand and Unstoppable.
+- **You vs Claude** in Paper Trading: trade $100,000 of fake money yourself and race Claude's bot and the S&P 500 on a live scoreboard.
+
+Progress is saved in `scanner/data/player.json` and your account in `scanner/data/paper/you.json`.
 
 ## 🎮 Paper Trading (fake money)
 

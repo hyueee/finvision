@@ -56,8 +56,8 @@ def market_strip(symbols=MARKET_STRIP, key: str = "mkt_strip", days: int = 60):
             # VIX rising is bad news, so invert its colour
             inverse = sym == "^VIX"
             st.metric(label, f"{last:,.2f}", f"{chg:+.2f}%", delta_color="inverse" if inverse else "normal")
-            up = close.iloc[-1] >= close.iloc[0]
-            color = (RED if up else GREEN) if inverse else (GREEN if up else RED)
+            up_today = chg >= 0  # colour matches the day change shown above the line
+            color = (RED if up_today else GREEN) if inverse else (GREEN if up_today else RED)
             fig = go.Figure(go.Scatter(x=close.index, y=close.values, mode="lines",
                                        line=dict(color=color, width=2), fill="tozeroy",
                                        fillcolor=_rgba(color, 0.12), hoverinfo="x+y"))
@@ -67,7 +67,7 @@ def market_strip(symbols=MARKET_STRIP, key: str = "mkt_strip", days: int = 60):
     if loaded == 0:
         st.caption("Market snapshot unavailable — Yahoo Finance did not respond.")
     else:
-        st.caption(f"Change vs previous close · sparkline = last {days} sessions")
+        st.caption(f"Today's change · line = last {days} sessions, green when today is up (VIX: green when fear falls)")
 
 
 # ── Scanner result visuals ──────────────────────────────────────────────────

@@ -22,6 +22,8 @@ from ui.common import load_watchlist
 
 
 def _latest_news_tab():
+    from ui.game_ui import track
+    track("news")
     from app.news.feed import fetch_latest_news
 
     st.markdown("### 📰 Latest Market News")

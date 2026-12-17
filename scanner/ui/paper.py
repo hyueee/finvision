@@ -13,17 +13,154 @@ from ui import charts
 def _paper_trading_tab():
     from app.paper import engine, runner
 
-    st.subheader("🎮 Paper Trading — Claude's fake-money account")
-    st.caption("A bot that trades $100k of pretend money using the Swing scanner's scores and the rules below. "
-               "It's a game for seeing how the signals would have done, not trading advice.")
+    st.subheader("🎮 Paper Trading Arena")
+    st.caption("Fake money, real prices. Race Claude's swing bot and the S&P 500, or replay history to see how "
+               "the bot would have done. A game for learning, not trading advice.")
 
-    mode = st.radio("Account", ["📅 Live account (steps daily)", "⏪ Replay (instant result)"],
+    mode = st.radio("Account", ["🧑 You vs Claude", "🤖 Claude's account (steps daily)", "⏪ Replay (instant result)"],
                     horizontal=True, key="paper_mode", label_visibility="collapsed")
 
-    if mode.startswith("📅"):
+    if mode.startswith("🧑"):
+        _you_vs_claude(engine, runner)
+    elif mode.startswith("🤖"):
         _live_controls(engine, runner)
     else:
         _replay_controls(engine, runner)
+
+
+# ── you vs claude ───────────────────────────────────────────────────────────
+
+def _you_vs_claude(engine, runner):
+    from app.paper import manual
+    from ui.game_ui import track
+
+    you = manual.load_you()
+    if you is None:
+        st.markdown("<div class='fv-card'><div style='font-size:40px'>🧑 vs 🤖</div>"
+                    "<h3>Can you beat Claude?</h3><div class='fv-sub'>You get $100,000 of fake money. "
+                    "Pick your own stocks, while Claude's bot trades its swing rules. "
+                    "The scoreboard compares you both with the S&P 500.</div></div>", unsafe_allow_html=True)
+        if st.button("🎮 Start my account with $100,000", type="primary", key="you_start"):
+            manual.reset_you()
+            st.rerun()
+        return
+
+    claude = runner.load_account()
+    board = manual.scoreboard(you, claude)
+    medals = ["🥇", "🥈", "🥉"]
+    cols = st.columns(len(board))
+    for i, (col, row) in enumerate(zip(cols, board)):
+        col.markdown(
+            f"<div class='fv-card {'fv-done' if i == 0 else ''}'><div style='font-size:30px'>{medals[i]} {row['icon']}</div>"
+            f"<div><b>{row['name']}</b></div><div class='fv-big {'fv-up' if row['return_pct'] >= 0 else 'fv-down'}'>"
+            f"{row['return_pct']:+.2f}%</div></div>", unsafe_allow_html=True)
+    if claude is None:
+        st.caption("Claude's bot hasn't started yet: open **🤖 Claude's account** and run its first step to put it on the scoreboard.")
+    st.caption(f"Since {you.get('created')} · prices from Yahoo Finance, may be delayed · press 🔄 to update")
+
+    # ── trade box
+    st.markdown("#### 🛒 Trade")
+    if st.session_state.get("_you_sym_next"):
+        st.session_state["you_sym"] = st.session_state.pop("_you_sym_next")
+    msg = st.session_state.pop("_you_msg", None)
+    if msg:
+        (st.success if msg[0] == "ok" else st.warning)(msg[1])
+    t1, t2, t3 = st.columns([1.2, 1, 1])
+    sym = t1.text_input("Ticker", key="you_sym", placeholder="e.g. NVDA").upper().strip()
+    dollars = t2.number_input("Amount ($)", 100, 1_000_000, 10_000, 1_000, key="you_amt")
+    t3.write(""); t3.write("")
+    if t3.button("Buy", type="primary", key="you_buy", use_container_width=True, disabled=not sym):
+        price, day = manual.latest_price(sym)
+        try:
+            msg = manual.buy(you, sym, dollars, price, day or str(pd.Timestamp.now().date()))
+            manual.save_you(you)
+            st.success(msg)
+            track("trade")
+        except ValueError as exc:
+            st.error(str(exc))
+
+    ideas = _swing_ideas()
+    if ideas:
+        st.caption("Need ideas? Today's top Swing scanner picks:")
+        icols = st.columns(len(ideas))
+        for col, (tick, score) in zip(icols, ideas):
+            if col.button(f"{tick} · {score:.0f}", key=f"you_idea_{tick}", use_container_width=True):
+                st.session_state["_you_sym_next"] = tick
+                st.rerun()
+
+    # ── update + positions
+    if st.button("🔄 Update prices", key="you_refresh"):
+        _refresh_you(manual, you, claude)
+    if you["positions"]:
+        st.markdown("#### 📦 Your positions")
+        for sym_, pos in list(you["positions"].items()):
+            last = pos.get("last_price", pos["entry_price"])
+            pnl = (last - pos["entry_price"]) * pos["qty"]
+            ret = (last / pos["entry_price"] - 1) * 100
+            c1, c2, c3, c4 = st.columns([1.2, 1.4, 1.4, 0.8])
+            c1.markdown(f"**{sym_}**<br><span class='fv-sub'>{pos['qty']} sh @ ${pos['entry_price']:,.2f}</span>", unsafe_allow_html=True)
+            c2.markdown(f"<span class='fv-big {'fv-up' if pnl >= 0 else 'fv-down'}'>{_money(pnl)}</span>", unsafe_allow_html=True)
+            c3.markdown(f"{ret:+.2f}% · now ${last:,.2f}")
+            if c4.button("Sell", key=f"you_sell_{sym_}", use_container_width=True):
+                price, day = manual.latest_price(sym_)
+                try:
+                    tr = manual.sell(you, sym_, price, day or str(pd.Timestamp.now().date()))
+                    manual.save_you(you)
+                    wins = sum(1 for t in you["trades"] if t["pnl"] > 0)
+                    track("trade", wins=wins)
+                    st.session_state["_you_msg"] = ("ok" if tr["pnl"] >= 0 else "warn",
+                        f"Sold {sym_}: {_money(tr['pnl'])} ({tr['return_pct']:+.1f}%)")
+                    st.rerun()
+                except ValueError as exc:
+                    st.error(str(exc))
+    else:
+        st.info("No positions yet. Type a ticker above (or tap an idea) and press **Buy**.")
+    st.metric("Cash", f"${you['cash']:,.0f}")
+    with st.expander("📈 Full stats, chart and trade history", expanded=False):
+        render_account(you, key="you")
+    with st.popover("↺ Restart my account"):
+        if st.button("Confirm — wipe my trades", key="you_reset"):
+            manual.reset_you()
+            st.rerun()
+
+
+def _refresh_you(manual, you, claude):
+    from ui.game_ui import track
+    from app.paper import engine
+
+    syms = list(you["positions"]) + ["SPY"]
+    prices, day = {}, None
+    for s_ in syms:
+        p_, d_ = manual.latest_price(s_)
+        if p_ is not None:
+            prices[s_] = p_
+            day = max(day or d_, d_)
+    if day is None:
+        st.error("Couldn't reach Yahoo Finance; try again in a minute.")
+        return
+    manual.mark_to_market(you, prices, prices.get("SPY"), day)
+    manual.save_you(you)
+    board = {r["name"]: r["return_pct"] for r in manual.scoreboard(you, claude)}
+    mine = board.get("You", 0)
+    days = len(you["equity_curve"])
+    track("daily_login",
+          wins=sum(1 for t in you["trades"] if t["pnl"] > 0),
+          beat_spy=days >= 5 and "S&P 500 (SPY)" in board and mine > board["S&P 500 (SPY)"],
+          beat_claude=days >= 5 and "Claude bot" in board and mine > board["Claude bot"])
+    st.rerun()
+
+
+def _swing_ideas(n: int = 5) -> list[tuple[str, float]]:
+    try:
+        from app.shared.prefs import in_focus
+        from app.swing.outputs import load_latest
+        df = load_latest()
+        if df is None or df.empty:
+            return []
+        df = df[df["symbol"].astype(str).map(in_focus)].sort_values("total_score", ascending=False).head(n)
+        return list(zip(df["symbol"], df["total_score"]))
+    except Exception:
+        return []
 
 
 # ── live ────────────────────────────────────────────────────────────────────
@@ -51,6 +188,8 @@ def _live_controls(engine, runner):
             progress_cb=lambda i, n, s: bar.progress(min((i + 1) / max(n, 1), 1.0), text=f"Prices: {s}"))
         bar.empty()
         st.session_state["_paper_msgs"] = msgs
+        from ui.game_ui import track
+        track("paper_step")
     for m in st.session_state.get("_paper_msgs", []):
         (st.warning if "stale" in m or "Could not" in m or "No saved" in m else st.info)(m)
 
@@ -110,6 +249,8 @@ def _replay_controls(engine, runner):
                 runner.replay_universe(n), days=days,
                 progress_cb=lambda i, tot, s: bar.progress(min((i + 1) / max(tot, 1), 1.0), text=s))
             st.session_state["_paper_replay"] = acct
+            from ui.game_ui import track
+            track("replay")
         except RuntimeError as exc:
             st.error(str(exc))
         bar.empty()

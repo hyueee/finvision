@@ -331,6 +331,9 @@ def show_scan_report(df, label: str = "Scan"):
     total = ok + len(empty) + len(failed)
     if total == 0:
         return
+    if ok:
+        from ui.game_ui import track
+        track("scan")
     msg = f"{label}: {ok}/{total} tickers scanned in {rep.get('seconds', 0):.0f}s"
     if empty or failed:
         msg += f" · {len(empty)} no data · {len(failed)} errors"

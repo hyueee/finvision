@@ -26,17 +26,10 @@ from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_D
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
 
-st.set_page_config(page_title="FinVision Scanner", page_icon="📊", layout="wide")
+st.set_page_config(page_title="FinVision", page_icon="📊", layout="wide")
 
-st.markdown("""
-<style>
-.metric-card { background: #1e1e2e; border-radius: 8px; padding: 12px 16px; margin-bottom: 8px; }
-.signal-A { color: #00e676; font-weight: bold; }
-.signal-B { color: #40c4ff; font-weight: bold; }
-.signal-C { color: #ffab40; font-weight: bold; }
-.signal-D { color: #ff5252; font-weight: bold; }
-</style>
-""", unsafe_allow_html=True)
+from ui import theme  # noqa: E402
+theme.apply()
 
 from ui.bursa_pro import _bursa_pro_tab
 from ui.confluence import _confluence_scanner_tab
@@ -53,7 +46,6 @@ from ui.predictive import _predictive_scanner_section
 from ui.quant_lab import _quant_lab_tab
 from ui.research import _stock_analysis_tab
 from ui.settings import _watchlist_settings_tab
-from ui.sidebar import _build_sidebar
 from ui.swing import _swing_scanner_section
 from ui.today import _analysis_hub_tab
 from ui.valuation_lab import _valuation_lab_tab
@@ -107,49 +99,70 @@ def main():
         if key not in st.session_state:
             st.session_state[key] = False if key.endswith("_trigger") else None
 
-    _build_sidebar()
-
     from app.shared.prefs import market_focus
-    focus = market_focus()
-    st.title("📊 FinVision")
-    st.caption(
-        {"US": "US equities", "MY": "Bursa Malaysia", "ALL": "US & Bursa Malaysia"}[focus]
-        + " · research use only — not financial advice · change market focus in ⚙️ Settings"
-    )
-
     from app.intraday.scanner import run_scan as run_intraday
     from app.swing.scanner import run_scan as run_swing
     from app.longterm.scanner import run_scan as run_longterm
+    from ui import game_ui, nav
+    from ui.game_ui import achievements_page
 
-    pages = [
-        ("🧭 Today", _analysis_hub_tab),
-        ("🔬 Stock Analysis", _stock_analysis_tab),
-        ("📈 Swing", lambda: _swing_scanner_section(run_swing)),
-        ("⚡ Intraday", lambda: _intraday_scanner_section(run_intraday)),
-        ("💼 Long-Term", lambda: _longterm_scanner_section(run_longterm)),
-        ("🎯 Options", _options_workstation_tab),
-        ("🎮 Paper Trading", _paper_trading_tab),
-    ]
+    focus = market_focus()
+
+    def titled(fn, heading, blurb):
+        def render():
+            st.subheader(heading)
+            st.caption(blurb)
+            fn()
+        return render
+
+    def page(fn, title, icon, slug, default=False):
+        p = st.Page(fn, title=title, icon=icon, url_path=slug, default=default)
+        nav.PAGES[title] = p
+        return p
+
+    market = []
     if focus in ("US", "ALL"):
-        pages += [("🇺🇸 US Scanner", lambda: _market_scanner_tab("US")),
-                  ("📊 US Market Depth", _market_pulse_tab)]
+        market += [page(lambda: _market_scanner_tab("US"), "US Scanner", "🇺🇸", "us-scanner"),
+                   page(_market_pulse_tab, "US Market Depth", "📊", "market-depth")]
     if focus in ("MY", "ALL"):
-        pages += [("🇲🇾 MY Scanner", lambda: _market_scanner_tab("MY")),
-                  ("🇲🇾 Bursa Pro", _bursa_pro_tab)]
-    pages += [
-        ("📅 Earnings", _earnings_calendar_tab),
-        ("📰 News", _latest_news_tab),
-        ("💼 Portfolio", _portfolio_analyzer_tab),
-        ("💰 Valuation Lab", _valuation_lab_tab),
-        ("🏆 Confluence", _confluence_scanner_tab),
-        ("🔮 Predictive", _predictive_scanner_section),
-        ("🧮 Quant Lab", _quant_lab_tab),
-        ("⚙️ Settings", _watchlist_settings_tab),
-    ]
-    tabs = st.tabs([label for label, _ in pages])
-    for tab, (_, render) in zip(tabs, pages):
-        with tab:
-            render()
+        market += [page(lambda: _market_scanner_tab("MY"), "MY Scanner", "🇲🇾", "my-scanner"),
+                   page(_bursa_pro_tab, "Bursa Pro", "🏦", "bursa-pro")]
+    market += [page(_earnings_calendar_tab, "Earnings", "📅", "earnings"),
+               page(_latest_news_tab, "News", "📰", "news")]
+
+    sections = {
+        "Start": [page(_analysis_hub_tab, "Today", "🧭", "today", default=True),
+                  page(_stock_analysis_tab, "Stock Analysis", "🔬", "stock-analysis")],
+        "Play": [page(_paper_trading_tab, "Paper Trading", "🎮", "paper-trading"),
+                 page(achievements_page, "Achievements", "🏆", "achievements")],
+        "Scanners": [page(titled(lambda: _swing_scanner_section(run_swing), "📈 Swing scanner",
+                                  "Trade setups for the next 2-20 days: breakouts, pullbacks and momentum."), "Swing", "📈", "swing"),
+                     page(titled(lambda: _intraday_scanner_section(run_intraday), "⚡ Intraday scanner",
+                                  "Today's movers: gaps, unusual volume and intraday momentum."), "Intraday", "⚡", "intraday"),
+                     page(titled(lambda: _longterm_scanner_section(run_longterm), "💼 Long-term scanner",
+                                  "Quality, growth, value and dividend ideas to hold for months or years."), "Long-Term", "💼", "long-term"),
+                     page(_options_workstation_tab, "Options", "🎯", "options")],
+        "Market": market,
+        "Tools": [page(_portfolio_analyzer_tab, "Portfolio", "💼", "portfolio"),
+                  page(_valuation_lab_tab, "Valuation Lab", "💰", "valuation-lab"),
+                  page(_confluence_scanner_tab, "Confluence", "🏆", "confluence"),
+                  page(_predictive_scanner_section, "Predictive", "🔮", "predictive"),
+                  page(_quant_lab_tab, "Quant Lab", "🧮", "quant-lab"),
+                  page(_watchlist_settings_tab, "Settings", "⚙️", "settings")],
+    }
+    current = st.navigation(sections, position="sidebar")
+    game_ui.daily_checkin()
+
+    with st.sidebar:
+        game_ui.player_card()
+        with st.form("fv_search", clear_on_submit=True, border=False):
+            q = st.text_input("🔍 Look up a stock", placeholder="Ticker, e.g. NVDA", label_visibility="collapsed")
+            if st.form_submit_button("🔍 Research stock", use_container_width=True) and q.strip():
+                nav.open_research(q)
+        st.caption({"US": "🇺🇸 US stocks", "MY": "🇲🇾 Bursa Malaysia", "ALL": "🌏 US + Malaysia"}[focus]
+                   + " · research only, not financial advice")
+
+    current.run()
 
 
 if __name__ == "__main__":

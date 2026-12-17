@@ -19,6 +19,7 @@ from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_D
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
 from ui.common import _bucket_color, show_scan_report
+from ui.filters import filters_options
 
 
 def _options_overview_tab(df: pd.DataFrame):
@@ -291,6 +292,7 @@ def _open_options_analyzer(ticker: str):
 
 
 def _options_scanner_tool():
+    filters_options()
     from app.options_workstation.config import (
         get_options_universe, ALERT_CATEGORIES, RATING_EXCELLENT, RATING_GOOD, RATING_WATCHLIST,
     )

@@ -19,6 +19,7 @@ from app.options.config import MODES as OPTIONS_MODES, DEFAULT_MODE as OPTIONS_D
 from app.options.outputs import save_outputs as save_options_outputs, load_latest as load_options_latest
 from app.longterm.outputs import save_outputs as save_longterm_outputs, load_latest as load_longterm_latest
 from ui.common import get_scan_list, show_scan_report
+from ui.filters import filters_intraday
 
 
 _INTRADAY_BUCKET_COLOR = {
@@ -104,6 +105,7 @@ def _id_overview(df: pd.DataFrame):
 
 
 def _id_explorer(df: pd.DataFrame):
+    filters_intraday()
     if df.empty:
         st.info("No results yet.")
         return
@@ -354,6 +356,7 @@ def _intraday_scanner_section(run_fn):
         mode = st.selectbox(
             "Scan Mode", INTRADAY_MODES,
             index=INTRADAY_MODES.index(INTRADAY_DEFAULT) if INTRADAY_DEFAULT in INTRADAY_MODES else 0,
+            format_func=lambda m: str(m).replace("_mode", "").replace("_", " ").capitalize(),
             key="mode_intraday_main",
         )
     with col2:

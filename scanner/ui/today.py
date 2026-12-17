@@ -27,11 +27,8 @@ def _analysis_hub_tab():
     from app.shared.prefs import in_focus, market_focus
 
     focus = market_focus()
-    st.subheader("Today")
-    st.caption(
-        f"Market focus: **{focus}** · Yahoo Finance data, may be delayed · "
-        "research use only, verify with your broker before acting."
-    )
+    _hero()
+    st.caption("Yahoo Finance data, may be delayed · research use only, verify with your broker before acting.")
     if focus in ("US", "ALL"):
         charts.market_strip(key="today_strip")
 
@@ -81,7 +78,7 @@ def _analysis_hub_tab():
         column.metric(short, len(metrics[label]) if label in metrics else "—",
                       help=None if label in metrics else "No saved scan for this market focus yet")
     if not latest and market_latest is None:
-        st.info("No saved scan results yet. Run an Intraday, Swing, Long-Term, or Options scan to populate this page.")
+        _start_here()
         return
 
     # Best ideas across every scanner, one chart
@@ -139,6 +136,40 @@ def _analysis_hub_tab():
     if "Market" in risk_sources:
         diagnostic_sources["Market"] = (risk_sources["Market"], "total_score")
     _score_diagnostics_panel(diagnostic_sources)
+
+
+def _hero():
+    from datetime import datetime
+    from app.shared import game
+
+    p = game.load_player()
+    info = game.level_info(p["xp"])
+    hour = datetime.now().hour
+    greet = "Good morning" if hour < 12 else "Good afternoon" if hour < 18 else "Good evening"
+    done = len(p["today"].get("quests_done", [])) if p["today"].get("date") == datetime.now().date().isoformat() else 0
+    st.markdown(
+        f"<div class='fv-hero'><h2>{greet} 👋</h2>"
+        f"<p>Level {info['level']} · {info['title']} · 🔥 {p.get('streak', 0)}-day streak · "
+        f"🎯 {done}/3 quests done today</p></div>", unsafe_allow_html=True)
+
+
+def _start_here():
+    from ui import nav
+
+    st.markdown("### 🚀 Start here")
+    st.caption("Three quick steps to fill this page. Each one earns XP.")
+    steps = [
+        ("1", "📈", "Find setups", "Scan ~570 US stocks for swing trade setups. Takes about a minute.", "Run a Swing scan", "Swing"),
+        ("2", "🔬", "Research a stock", "Score, chart, valuation and risks for any ticker, in plain English.", "Open Stock Analysis", "Stock Analysis"),
+        ("3", "🎮", "Play You vs Claude", "Trade $100k of fake money and try to beat Claude's bot and the S&P 500.", "Start playing", "Paper Trading"),
+    ]
+    cols = st.columns(3)
+    for col, (n, icon, title, desc, btn, target) in zip(cols, steps):
+        with col:
+            st.markdown(f"<div class='fv-card'><div class='fv-step'>{icon}</div><b>Step {n} · {title}</b>"
+                        f"<div class='fv-sub'>{desc}</div></div>", unsafe_allow_html=True)
+            if st.button(btn, key=f"start_{n}", type="primary" if n == "1" else "secondary", use_container_width=True):
+                nav.go(target)
 
 
 def _focus_filter(df: pd.DataFrame, in_focus) -> pd.DataFrame:
