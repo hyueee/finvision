@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import type { Card, CurvePt } from "../api";
 
-/** Backend rarity codes → tactical tiers. Score floors: S ≥85, A 75-84, B 65-74, C 50-64, D <50. */
+/** Backend rarity codes → letter grades of the 0-100 score. */
 export const TIER: Record<string, { t: string; name: string; c: string }> = {
-  SSR: { t: "S", name: "LEGENDARY", c: "#ffb547" },
-  SR: { t: "A", name: "EPIC", c: "#c77dff" },
-  R: { t: "B", name: "RARE", c: "#3be8ff" },
-  N: { t: "C", name: "UNCOMMON", c: "#2ee59d" },
-  C: { t: "D", name: "COMMON", c: "#7b8794" },
+  SSR: { t: "A+", name: "SCORE 85+", c: "#ffb547" },
+  SR: { t: "A", name: "SCORE 75-84", c: "#c77dff" },
+  R: { t: "B", name: "SCORE 65-74", c: "#3be8ff" },
+  N: { t: "C", name: "SCORE 50-64", c: "#2ee59d" },
+  C: { t: "D", name: "SCORE <50", c: "#7b8794" },
 };
 export const tierOf = (rar: string) => TIER[rar] ?? TIER.C;
 
@@ -23,7 +23,7 @@ export function Panel({ title, children, right, className = "", idx }: { title?:
 export function UnitCard({ c, onClick }: { c: Card; onClick?: () => void }) {
   const t = tierOf(c.rarity);
   return (
-    <div className={`unit ${t.t}`} onClick={onClick} title={`${c.symbol} · ${t.name} · score ${c.score ?? "—"}`}>
+    <div className={`unit ${t.t === "A+" ? "S" : t.t}`} onClick={onClick} title={`${c.symbol} · ${t.name} · score ${c.score ?? "—"}`}>
       <div className="unit-in">
         {c.new && <span className="newb">NEW</span>}
         <div className="row between" style={{ alignItems: "flex-start" }}>
@@ -31,7 +31,7 @@ export function UnitCard({ c, onClick }: { c: Card; onClick?: () => void }) {
           <span className="tag" style={{ fontSize: ".55rem", padding: "2px 5px" }}>{(c.scanner || "").slice(0, 10)}</span>
         </div>
         <div className="sym">{c.symbol.replace(".KL", "")}</div>
-        <div className="role">{c.class}{c.setup ? ` · ${c.setup}` : ""}</div>
+        <div className="role">{c.setup || c.class}</div>
         <div className="bars">{[1, 2, 3, 4, 5].map((i) => <i key={i} className={i <= c.stars ? "on" : ""} />)}</div>
         <div className="foot">
           <div className="pw">{c.score != null ? Math.round(c.score) : "—"}<small>SCORE</small></div>

@@ -1,0 +1,243 @@
+"""Live bot: market clock, rules, replay/live consistency, paper-only guard, risk switches."""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from unittest import mock
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.live import clock, strategy as S  # noqa: E402
+from app.live.brokers import Account, Broker, LocalBroker, MoomooBroker, Position, RealTradingBlocked  # noqa: E402
+
+NY = ZoneInfo("America/New_York")
+
+
+def make_days(n_days=25, breakout_day=None, seed=1, base=100.0):
+    """5-minute sessions; on `breakout_day` price rips above the opening range on heavy volume."""
+    rng = np.random.default_rng(seed)
+    frames = []
+    d = pd.Timestamp("2026-10-01", tz=NY)
+    made = 0
+    while made < n_days:
+        if d.weekday() < 5:
+            idx = pd.date_range(pd.Timestamp(f"{d.date()} 09:30", tz=NY), periods=78, freq="5min")
+            px = base + np.cumsum(rng.normal(0, 0.05, 78))
+            vol = np.full(78, 10_000.0)
+            if made == breakout_day:
+                px[:3] = base + np.array([0.0, 0.2, -0.1])
+                px[3:] = base + 0.6 + np.linspace(0, 3, 75)
+                vol[:] = 40_000.0
+            frames.append(pd.DataFrame({"Open": px, "High": px + 0.1, "Low": px - 0.1, "Close": px, "Volume": vol}, index=idx))
+            made += 1
+        d += pd.Timedelta(days=1)
+    return pd.concat(frames)
+
+
+class ClockTests(unittest.TestCase):
+    def test_sessions(self):
+        self.assertTrue(clock.is_open(datetime(2026, 12, 17, 10, 0, tzinfo=NY)))
+        self.assertFalse(clock.is_open(datetime(2026, 12, 25, 10, 0, tzinfo=NY)))   # Christmas
+        self.assertFalse(clock.is_open(datetime(2026, 12, 24, 13, 30, tzinfo=NY)))  # early close
+        self.assertFalse(clock.is_open(datetime(2026, 12, 19, 11, 0, tzinfo=NY)))   # Saturday
+        self.assertEqual(clock.next_open(datetime(2026, 12, 24, 14, 0, tzinfo=NY)).date().isoformat(), "2026-12-28")
+
+
+class RuleTests(unittest.TestCase):
+    def test_params_clamped(self):
+        p = S.Params.from_dict({"risk_per_trade_pct": 9, "max_positions": 99, "rvol_min": 0.1})
+        self.assertEqual(p.risk_per_trade_pct, 1.0)
+        self.assertEqual(p.max_positions, 15)
+        self.assertEqual(p.rvol_min, 1.0)
+
+    def test_orb_signal_and_replay_agree(self):
+        df = make_days(25, breakout_day=24)
+        days = sorted(set(df.index.date))
+        today = days[-1]
+        hist = df[df.index.date < today]
+        day = S.session_bars(df, today)
+        p = S.Params()
+        base = S.volume_baseline(hist)
+        sig = None
+        for i in range(4, len(day)):
+            sig = S.orb_signal(day.iloc[: i + 1], base, 2.0, p)
+            if sig:
+                break
+        self.assertIsNotNone(sig)
+        self.assertEqual(sig["side"], "LONG")
+        self.assertGreater(sig["rvol"], 3)
+        self.assertLess(sig["stop"], sig["entry"])
+        prepared = S.prepare_days({"X": df}, {})
+        res = S.replay_orb(prepared, p, only_dates={today})
+        self.assertEqual(res["trades"], 1)
+        self.assertGreater(res["total"], 0)  # the rip hits target
+
+    def test_quiet_days_produce_no_trades(self):
+        prepared = S.prepare_days({"X": make_days(25)}, {})
+        self.assertEqual(S.replay_orb(prepared, S.Params())["trades"], 0)
+
+    def test_sizing_respects_risk_and_caps(self):
+        q = S.size_stock(1_000_000, 100, 98, 0.35, 10, 1_000_000)
+        self.assertEqual(q, 1000)  # min(3500/2=1750, 10% cap = 1000)
+        self.assertEqual(S.size_stock(1_000_000, 100, 100, 0.35, 10, 1e6), 0)
+        self.assertEqual(S.size_option(1_000_000, 5.0, S.Params(), 1e6), 5)  # $2,500 budget / $500 per contract
+
+
+class PaperOnlyTests(unittest.TestCase):
+    def test_moomoo_refuses_real_env(self):
+        b = MoomooBroker.__new__(MoomooBroker)
+        b.mm = mock.Mock()
+        b.mm.TrdEnv.SIMULATE = "SIMULATE"
+        with self.assertRaises(RealTradingBlocked):
+            b._env_guard("REAL")
+        self.assertEqual(b._env_guard("SIMULATE"), "SIMULATE")
+
+    def test_option_code_mapping(self):
+        from app.live.brokers import _mm_code, _mm_sym, parse_occ
+        self.assertEqual(_mm_code("AAPL270115C00200000"), "US.AAPL270115C200000")
+        self.assertEqual(_mm_sym("US.AAPL270115C200000"), "AAPL270115C00200000")
+        self.assertEqual(_mm_sym("US.BRK.B"), "BRK-B")
+        self.assertEqual(parse_occ("TSLA270115P00245500")["strike"], 245.5)
+
+    def test_moomoo_requires_opend(self):
+        with mock.patch.dict(os.environ, {"MOOMOO_OPEND_PORT": "1"}):
+            with self.assertRaises(RuntimeError):
+                MoomooBroker()
+
+    def test_local_broker_round_trip(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = LocalBroker(100_000, path=os.path.join(d, "a.json"))
+            with mock.patch("app.live.brokers.yf_quotes", return_value={"AAPL": {"price": 110.0}}):
+                self.assertTrue(b.buy("AAPL", 100, 100.0)["ok"])
+                self.assertFalse(b.buy("AAPL", 10_000, 100.0)["ok"])  # not enough cash
+                pos = b.positions()
+                self.assertEqual(pos[0].qty, 100)
+                self.assertAlmostEqual(pos[0].unrealized, (110 - 100.03) * 100, places=1)
+                self.assertTrue(b.sell("AAPL", 100, 110.0)["ok"])
+                self.assertAlmostEqual(b.account().equity, 100_000 + (109.967 - 100.03) * 100, places=1)
+
+
+class FakeBroker(Broker):
+    name = "fake"
+
+    def __init__(self, equity=1_000_000.0):
+        self.cash, self.start = equity, equity
+        self.pos: dict[str, Position] = {}
+        self.px: dict[str, float] = {}
+        self.fills = []
+
+    def account(self):
+        mv = sum(p.qty * self.px.get(p.symbol, p.price) * p.multiplier for p in self.pos.values())
+        return Account(self.cash, self.cash + mv, self.cash)
+
+    def positions(self):
+        for p in self.pos.values():
+            p.price = self.px.get(p.symbol, p.price)
+        return list(self.pos.values())
+
+    def buy(self, symbol, qty, price_hint, kind="stock", underlying="", reason=""):
+        self.cash -= qty * price_hint
+        self.pos[symbol] = Position(symbol, qty, price_hint, price_hint, kind, underlying or symbol)
+        self.fills.append(("BUY", symbol, qty))
+        return {"ok": True}
+
+    def sell(self, symbol, qty, price_hint, kind="stock", reason=""):
+        self.cash += qty * price_hint
+        self.pos.pop(symbol, None)
+        self.fills.append(("SELL", symbol, qty, reason))
+        return {"ok": True}
+
+    def quotes(self, symbols):
+        return {s: {"price": self.px.get(s, 100), "prev_close": 99} for s in symbols}
+
+
+class BotTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        from app.live import bot as B
+        self.B = B
+        self.fb = FakeBroker()
+        self.patches = [mock.patch.object(B, "get_broker", return_value=self.fb),
+                        mock.patch.object(B.clock, "is_open", return_value=True),
+                        mock.patch.object(B.clock, "minutes_to_close", return_value=200),
+                        mock.patch.object(B.clock, "minutes_since_open", return_value=45)]
+        for p in self.patches:
+            p.start()
+        self.bot = B.LiveBot(path=os.path.join(self.tmp.name, "bot.json"))
+        self.bot.state["params"]["use_swing"] = False
+        self.bot.state["params"]["use_options"] = False
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    def test_enters_on_breakout_then_stops_out(self):
+        df = make_days(25, breakout_day=24)
+        last_day = sorted(set(df.index.date))[-1]
+        cut = df[df.index < pd.Timestamp(f"{last_day} 09:55", tz=NY)]
+        with mock.patch.object(self.bot, "watchlist", return_value=["SPY", "XYZ"]), \
+             mock.patch.object(self.bot, "_intraday_bars", return_value=cut), \
+             mock.patch.object(self.bot, "_daily_bars", return_value=None), \
+             mock.patch.object(self.B.clock, "now_ny", return_value=datetime.combine(last_day, datetime.min.time(), NY).replace(hour=10)), \
+             mock.patch.object(self.B.clock, "trade_date", return_value=last_day.isoformat()):
+            self.bot.tick()
+            self.assertIn("XYZ", self.bot.state["managed"])
+            m = self.bot.state["managed"]["XYZ"]
+            self.fb.px["XYZ"] = m["stop"] - 0.01
+            self.bot.tick()
+        self.assertNotIn("XYZ", self.bot.state["managed"])
+        self.assertEqual(self.fb.fills[-1][0], "SELL")
+        self.assertIn("stop", self.fb.fills[-1][3])
+        self.assertEqual(self.bot.state["journal"][-1]["playbook"], "ORB")
+
+    def test_daily_loss_limit_halts_and_flattens(self):
+        self.bot.state["day"] = {"date": self.B.clock.trade_date(), "start_equity": 1_000_000, "halted": False, "protect": False,
+                                 "swing_done": True, "trades": 0, "wins": 0, "realized": 0}
+        self.fb.buy("ABC", 1000, 100.0)
+        self.bot.state["managed"]["ABC"] = {"playbook": "ORB", "kind": "stock", "entry": 100, "stop": 50, "target": 200, "ts": 0}
+        self.fb.px["ABC"] = 85.0  # -$15k = -1.5% > 1% limit
+        with mock.patch.object(self.bot, "_scan_intraday") as scan:
+            self.bot.tick()
+            scan.assert_not_called()
+        self.assertTrue(self.bot.state["day"]["halted"])
+        self.assertNotIn("ABC", self.fb.pos)
+
+    def test_target_switches_to_protect_mode(self):
+        self.bot.state["day"] = {"date": self.B.clock.trade_date(), "start_equity": 1_000_000, "halted": False, "protect": False,
+                                 "swing_done": True, "trades": 0, "wins": 0, "realized": 0}
+        self.fb.buy("ABC", 1000, 100.0)
+        self.bot.state["managed"]["ABC"] = {"playbook": "ORB", "kind": "stock", "entry": 100, "stop": 95, "target": 200, "ts": 0}
+        self.fb.px["ABC"] = 100.6  # +$600
+        with mock.patch.object(self.bot, "_scan_intraday") as scan:
+            self.bot.tick()
+            scan.assert_not_called()
+        self.assertTrue(self.bot.state["day"]["protect"])
+        self.assertEqual(self.bot.state["managed"]["ABC"]["stop"], 100)  # breakeven
+
+
+class StudyTests(unittest.TestCase):
+    def test_tuner_only_adopts_out_of_sample_improvement(self):
+        from app.live import study
+        cur = {"train": {"per_day": 100, "trades": 50, "worst_day": -500}, "test": {"per_day": 100, "trades": 30, "worst_day": -500}}
+        p = S.Params()
+        good = {"train": {"per_day": 150, "trades": 50, "worst_day": -400}, "test": {"per_day": 200, "trades": 30, "worst_day": -400}}
+        tiny = {"train": {"per_day": 150, "trades": 50, "worst_day": -400}, "test": {"per_day": 120, "trades": 30, "worst_day": -400}}
+        overfit = {"train": {"per_day": 900, "trades": 50, "worst_day": -400}, "test": {"per_day": 300, "trades": 8, "worst_day": -400}}
+        risky = {"train": {"per_day": 150, "trades": 50, "worst_day": -400}, "test": {"per_day": 400, "trades": 30, "worst_day": -20_000}}
+        self.assertTrue(study.better(good, cur, p, 1e6))
+        self.assertFalse(study.better(tiny, cur, p, 1e6))
+        self.assertFalse(study.better(overfit, cur, p, 1e6))
+        self.assertFalse(study.better(risky, cur, p, 1e6))
+        for c in study.candidates(p):
+            for k, (lo, hi) in S.BOUNDS.items():
+                self.assertTrue(lo <= getattr(c, k) <= hi)
+
+
+if __name__ == "__main__":
+    unittest.main()

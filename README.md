@@ -15,7 +15,19 @@ No API key is required for the scanners. AI summaries and alerts are optional an
 
 Double-click **`Start FinVision.bat`**. The first run creates the Python environment and installs packages (about 5 minutes). Every start after that pulls the latest version from GitHub and opens **FinVision OPS** at http://localhost:8600. The **Classic** dashboard runs alongside it at http://localhost:8501. Close the black window to stop both.
 
-## 🎯 FinVision OPS (game client)
+## 🤖 AI Trading Desk (live paper trading)
+
+Claude's bot trades a **paper account only** during US market hours (9:30–16:00 New York), and studies after the close. There is no code path to a real-money account.
+
+- **Brokers:** Moomoo OpenAPI via OpenD (simulated environment, stocks + options), Alpaca paper, or the built-in simulator on live Yahoo prices. `FINVISION_BROKER=auto` picks the first one that connects.
+- **Playbooks:** opening-range breakout on 5-minute bars (calls when relative volume is extreme), breakdowns via puts when SPY is red, and swing entries from the Swing scanner. Intraday trades close before the bell.
+- **Risk:** per-trade risk, max positions, max % per name, daily loss limit (halts and flattens intraday trades), and protect mode once the daily target is banked (stops to breakeven, no new intraday trades).
+- **Self-tuning:** each evening the bot replays ~55 sessions of 5-minute bars. It adopts a new parameter set only if it beats the current rules on held-out sessions, within fixed bounds. Risk steps up at most 25% at a time. The AI reviews the day, and its suggestions go through the same test.
+- **Live data:** real-time candlesticks (lightweight-charts) with VWAP, and a quote stream (`/api/stream`).
+
+Setup for Moomoo: install **moomoo OpenD**, log in, leave it on port 11111, then start FinVision. No trade password is needed for paper. See `.env.example` for the options.
+
+## 🎯 FinVision game client
 
 A dark tactical-ops front end built with React and three.js, served by `scanner/game_server.py` (FastAPI). It looks like a game, but every Classic tool is reachable from inside it.
 

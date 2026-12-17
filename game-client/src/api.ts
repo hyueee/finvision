@@ -27,6 +27,20 @@ export type State = {
   missions: Record<string, { count: number; scanned_at: string | null; label: string }>;
 };
 export type Loadout = { universe: string; min_price: number; min_dollar_vol_m: number; min_rel_vol: number; counts?: Record<string, number> };
+export type Quote = { symbol: string; price: number; prev_close: number; change_pct: number; volume: number; high: number; low: number; open: number; time: string };
+export type Session = { state: "OPEN" | "PRE" | "CLOSED"; label: string; ny_time: string; minutes_to_close?: number; next_open?: string; hours_to_open?: number };
+export type Bar = { t: number; o: number; h: number; l: number; c: number; v: number };
+export type DeskPos = { symbol: string; qty: number; avg_cost: number; price: number; kind: string; underlying: string; market_value: number;
+  unrealized: number; unrealized_pct: number; playbook: string; stop: number | null; target: number | null };
+export type DayRec = { date: string; pl: number; equity: number; trades: number; wins: number; target: number; hit_target: boolean };
+export type Desk = {
+  broker: { name: string; paper: boolean; connected: boolean; quotes?: string; stock_account?: number; option_account?: number };
+  broker_errors: Record<string, string>; session: Session; status: string; enabled: boolean; last_tick: string | null; last_error: string | null;
+  account: { cash?: number; equity?: number; buying_power?: number; error?: string }; positions: DeskPos[]; orders: any[];
+  day: { date?: string; start_equity?: number; pl?: number; equity?: number; halted?: boolean; protect?: boolean; trades?: number; wins?: number; realized?: number };
+  params: Record<string, any>; history: DayRec[]; journal: any[]; log: { time: string; kind: string; text: string; symbol?: string }[]; tuning: any[];
+  summary: { days: number; avg_pl: number; hit_rate: number; worst: number; best: number }; study: any;
+};
 export type Mood = "happy" | "neutral" | "worried" | "excited";
 export type Job<T = any> = { id: string; status: "running" | "done" | "error"; progress: number; label: string; result: T | null; error: string | null };
 
@@ -63,6 +77,12 @@ export const api = {
   replay: (days: number, n: number) => req<{ job: string }>(`/api/arena/replay?days=${days}&n=${n}`, "POST"),
   loadout: () => req<Loadout>("/api/loadout"),
   setLoadout: (l: Partial<Loadout>) => req<Loadout>("/api/loadout", "POST", l),
+  desk: () => req<Desk>("/api/desk"),
+  deskToggle: (enabled: boolean) => req<Desk>("/api/desk/toggle", "POST", { enabled }),
+  deskParams: (p: Record<string, any>) => req<Desk>("/api/desk/params", "POST", p),
+  deskStudy: () => req<{ job: string }>("/api/desk/study", "POST"),
+  deskFlatten: () => req<Desk & { closed: number }>("/api/desk/flatten", "POST"),
+  bars: (s: string, tf: string) => req<{ symbol: string; tf: string; bars: Bar[] }>(`/api/bars/${encodeURIComponent(s)}?tf=${tf}`),
   job: <T,>(id: string) => req<Job<T>>(`/api/jobs/${id}`),
 };
 
@@ -80,3 +100,11 @@ export async function waitJob<T>(id: string, onProgress?: (j: Job<T>) => void): 
 export const fmtMoney = (v: number, sign = false) =>
   `${sign ? (v >= 0 ? "+" : "-") : v < 0 ? "-" : ""}$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 export const fmtPct = (v: number | null | undefined, d = 2) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
+
+/** Live quotes over server-sent events. Returns an unsubscribe function. */
+export function streamQuotes(symbols: string[], on: (q: Record<string, Quote>, session: Session) => void): () => void {
+  if (!symbols.length) return () => {};
+  const es = new EventSource(`/api/stream?symbols=${encodeURIComponent(symbols.join(","))}`);
+  es.onmessage = (ev) => { try { const d = JSON.parse(ev.data); if (d.quotes) on(d.quotes, d.session); } catch { /* ignore */ } };
+  return () => es.close();
+}

@@ -269,3 +269,12 @@ svg.chart text, svg.radar text { fill: var(--dim); font-family: var(--f-mono); f
   .drop-stage { height: 380px; }
   .stat { padding: 0 8px; }
 }
+
+/* ── live data ── */
+.tag.live { color: #2ee59d; border-color: rgba(46,229,157,.45); animation: blink 2s infinite; }
+.logline { font-size: .82rem; line-height: 1.45; padding: 6px 0; border-bottom: 1px dashed rgba(120,200,255,.08); }
+.lk { font-family: var(--f-mono); font-size: .6rem; letter-spacing: .12em; padding: 1px 5px; border: 1px solid var(--line); color: var(--dim); margin: 0 4px; }
+.lk.buy { color: var(--up); border-color: rgba(46,229,157,.4); } .lk.sell { color: var(--amber); border-color: rgba(255,181,71,.4); }
+.lk.risk, .lk.error { color: var(--red); border-color: rgba(255,77,94,.4); } .lk.target { color: var(--amber); border-color: var(--amber); }
+.lk.tune, .lk.study, .lk.ai { color: var(--A); border-color: rgba(199,125,255,.4); }
+.live-chart { width: 100%; }

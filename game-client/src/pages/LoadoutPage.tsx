@@ -7,7 +7,7 @@ const UNIS = [
   { id: "sp500_etf", name: "S&P 500 + ETFs", desc: "Large caps plus ~65 liquid index, sector, bond and commodity ETFs" },
   { id: "sp500", name: "S&P 500", desc: "Index constituents only, refreshed weekly" },
   { id: "etf", name: "ETFs only", desc: "Sector rotation and macro view" },
-  { id: "watchlist", name: "My watchlist", desc: "scanner/watchlist.txt (edit in Armory → Classic settings)" },
+  { id: "watchlist", name: "My watchlist", desc: "scanner/watchlist.txt (edit in Tools → Classic settings)" },
 ];
 const PRESETS = [
   { name: "Default", v: { min_price: 5, min_dollar_vol_m: 20, min_rel_vol: 0 }, desc: "Tradeable, tight spreads" },
@@ -21,7 +21,7 @@ export function LoadoutPage() {
   const [saving, setSaving] = useState(false);
   const { notify } = useEvents();
   useEffect(() => { api.loadout().then(setLo).catch(() => {}); }, []);
-  if (!lo) return <Panel title="Loadout"><div className="muted">Loading…</div></Panel>;
+  if (!lo) return <Panel title="Scan Settings"><div className="muted">Loading…</div></Panel>;
 
   const set = (k: keyof Loadout, v: any) => setLo({ ...lo, [k]: v });
   const save = async () => {
@@ -33,7 +33,7 @@ export function LoadoutPage() {
 
   return (
     <>
-      <Panel title="Universe" idx="LOADOUT">
+      <Panel title="Scan universe" idx="SETTINGS">
         <div className="grid g4">
           {UNIS.map((u) => (
             <button key={u.id} className={`op ${lo.universe === u.id ? "active" : ""}`} onClick={() => set("universe", u.id)}>
@@ -41,7 +41,7 @@ export function LoadoutPage() {
             </button>
           ))}
         </div>
-        <div className="muted" style={{ marginTop: 10 }}>US only. Malaysian (.KL) stocks are excluded from every op.</div>
+        <div className="muted" style={{ marginTop: 10 }}>US only. Malaysian (.KL) stocks are excluded from every scan.</div>
       </Panel>
 
       <Panel title="Liquidity filter" idx="PRESCREEN" right={<button className="btn primary" onClick={save} disabled={saving}>{saving ? "Saving…" : "Save loadout"}</button>}>
@@ -67,7 +67,7 @@ export function LoadoutPage() {
 
       <Panel title="Why it's faster" idx="NOTES">
         <div className="sub">
-          Each op now downloads daily prices for the whole universe in a few batched requests instead of one per stock, drops names that fail the
+          Each scan now downloads daily prices for the whole universe in a few batched requests instead of one per stock, drops names that fail the
           liquidity filter, and only then scores the survivors in parallel. Earnings dates are looked up only for the top 80 swing candidates
           (an upcoming report can only lower a score), and fundamentals are cached on disk for a day, so repeat runs skip them entirely.
         </div>

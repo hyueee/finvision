@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { Mood } from "../api";
 
 export const MOOD_COLOR: Record<Mood, string> = { happy: "#3be8ff", excited: "#ffb547", worried: "#ff4d5e", neutral: "#8aa4b8" };
-const MOOD_TAG: Record<Mood, string> = { happy: "NOMINAL", excited: "OPPORTUNITY", worried: "CAUTION", neutral: "STANDBY" };
+const MOOD_TAG: Record<Mood, string> = { happy: "CONSTRUCTIVE", excited: "RISK-ON", worried: "RISK-OFF", neutral: "NEUTRAL" };
 
 /** ARIA: the ops AI. A hex core with orbiting rings whose colour and speed follow her state. */
 export function Aria({ mood = "neutral", size = 72 }: { mood?: Mood; size?: number }) {
@@ -43,7 +43,7 @@ export function AriaSays({ mood = "neutral", text, size = 64, label }: { mood?: 
     <div className="aria" style={{ ["--mood" as any]: MOOD_COLOR[mood] }}>
       <div className="aria-core"><Aria mood={mood} size={size} /></div>
       <div className="aria-log">
-        <div className="h">ARIA // {label ?? MOOD_TAG[mood]}</div>
+        <div className="h">AI ANALYST // {label ?? MOOD_TAG[mood]}</div>
         <div className="t">{shown}{shown.length < text.length && <span className="caret" />}</div>
       </div>
     </div>

@@ -45,11 +45,11 @@ export function EventsProvider({ children }: { children: ReactNode }) {
           <motion.div className="overlay" onClick={() => setBig(null)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <motion.div className="center" initial={{ scale: 0.85, y: 20 }} animate={{ scale: 1, y: 0 }} transition={{ type: "spring", stiffness: 180, damping: 16 }}>
               <div style={{ display: "grid", placeItems: "center" }}><Aria mood="excited" size={130} /></div>
-              <div className="banner">{big.kind === "level_up" ? "RANK UP" : "MEDAL EARNED"}</div>
+              <div className="banner">{big.kind === "level_up" ? "LEVEL UP" : "ACHIEVEMENT"}</div>
               <div className="line" />
               <h2 style={{ color: "#fff", fontSize: "1.6rem" }}>{big.text.replace("Achievement unlocked: ", "")}</h2>
               {big.desc && <p className="sub">{big.desc}</p>}
-              <button className="btn amber lg" style={{ marginTop: 16 }}>Acknowledge</button>
+              <button className="btn amber lg" style={{ marginTop: 16 }}>Continue</button>
             </motion.div>
           </motion.div>
         )}

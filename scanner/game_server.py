@@ -162,6 +162,118 @@ def job(jid: str):
     return JOBS[jid]
 
 
+# ── AI trading desk (live paper bot) + real-time market data ────────────────
+
+_SNAP: dict = {"t": 0.0, "v": None}
+
+
+@app.get("/api/desk")
+def desk(fresh: bool = False):
+    from app.live.bot import get_bot
+    if fresh or time.time() - _SNAP["t"] > 5 or _SNAP["v"] is None:
+        _SNAP["v"] = clean(get_bot().snapshot())
+        _SNAP["t"] = time.time()
+    return _SNAP["v"]
+
+
+class DeskToggle(BaseModel):
+    enabled: bool
+
+
+@app.post("/api/desk/toggle")
+def desk_toggle(body: DeskToggle):
+    from app.live.bot import get_bot
+    bot = get_bot()
+    bot.state["enabled"] = body.enabled
+    bot.log("system", "Bot resumed" if body.enabled else "Bot paused by you")
+    bot.save()
+    return desk(fresh=True)
+
+
+@app.post("/api/desk/params")
+def desk_params(body: dict):
+    from app.live.bot import get_bot
+    from app.live.strategy import Params
+    bot = get_bot()
+    old = bot.state["params"]
+    new = Params.from_dict({**old, **{k: v for k, v in body.items() if k in old}}).to_dict()
+    changes = {k: [old[k], new[k]] for k in new if old.get(k) != new[k]}
+    bot.state["params"] = new
+    if changes:
+        bot.log("tune", "You changed: " + ", ".join(f"{k} {a}→{b}" for k, (a, b) in changes.items()))
+        bot.state["tuning"].append({"date": datetime.now().isoformat(timespec="minutes"), "adopted": {"source": "you", "changes": changes}})
+    bot.save()
+    return desk(fresh=True)
+
+
+@app.post("/api/desk/study")
+def desk_study():
+    from app.live.bot import get_bot
+    from app.live.study import nightly_study
+    return {"job": start_job("study", lambda progress: nightly_study(get_bot()))}
+
+
+@app.post("/api/desk/flatten")
+def desk_flatten():
+    """Close every position the bot opened (paper)."""
+    from app.live.bot import get_bot
+    from app.live.brokers import get_broker
+    bot, b = get_bot(), get_broker()
+    n = 0
+    for pos in b.positions():
+        if pos.symbol in bot.state["managed"]:
+            bot._exit(b, pos, "closed by you")
+            n += 1
+    bot.save()
+    return {"closed": n, **desk(fresh=True)}
+
+
+@app.get("/api/bars/{symbol}")
+def bars(symbol: str, tf: str = "5m"):
+    from app.live.brokers import get_broker
+    sym = symbol.upper().strip()
+    df = get_broker().bars(sym, tf)
+    if df is None or df.empty:
+        raise HTTPException(404, f"No bars for {sym}")
+    df = df.tail(1500)
+    idx = df.index.tz_convert("UTC") if df.index.tz is not None else df.index.tz_localize("UTC")
+    if tf == "1d":  # daily candles keyed by calendar date
+        idx = pd.DatetimeIndex(pd.to_datetime(df.index.date)).tz_localize("UTC")
+    ts = (idx - pd.Timestamp("1970-01-01", tz="UTC")) // pd.Timedelta(seconds=1)
+    return {"symbol": sym, "tf": tf, "bars": [{"t": int(t), "o": round(float(r.Open), 4), "h": round(float(r.High), 4), "l": round(float(r.Low), 4),
+                                              "c": round(float(r.Close), 4), "v": float(r.Volume)} for t, r in zip(ts, df.itertuples())]}
+
+
+@app.get("/api/quotes")
+def quotes(symbols: str):
+    from app.live.brokers import get_broker
+    syms = [s.strip().upper() for s in symbols.split(",") if s.strip()][:40]
+    return clean(get_broker().quotes(syms))
+
+
+@app.get("/api/stream")
+async def stream(symbols: str):
+    """Server-sent events: a quote snapshot every 3 s while the market is open (15 s otherwise)."""
+    import asyncio
+    import json as _json
+    from fastapi.responses import StreamingResponse
+    from app.live import clock
+    from app.live.brokers import get_broker
+    syms = [s.strip().upper() for s in symbols.split(",") if s.strip()][:20]
+
+    async def gen():
+        while True:
+            try:
+                q = await asyncio.to_thread(get_broker().quotes, syms)
+                payload = {"session": clock.session(), "quotes": clean(q), "server_time": int(time.time())}
+                yield f"data: {_json.dumps(payload)}\n\n"
+            except Exception as e:
+                yield f"data: {_json.dumps({'error': str(e)[:200]})}\n\n"
+            await asyncio.sleep(3 if clock.is_open() else 15)
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 # ── loadout (scan universe + liquidity filters) ──────────────────────────────
 
 class Loadout(BaseModel):
@@ -217,7 +329,7 @@ def state():
     chg = spy.get("change", 0) or 0
     lines = {
         "excited": f"Risk-on. S&P 500 {chg:+.1f}%.{vtxt} Breakouts tend to follow through on days like this; size normally.",
-        "happy": f"Constructive tape. S&P 500 {chg:+.1f}%.{vtxt} Good window to run Ops and review A/S-tier setups.",
+        "happy": f"Constructive tape. S&P 500 {chg:+.1f}%.{vtxt} Good window to run the scanners and review A-grade setups.",
         "neutral": f"Range day. S&P 500 {chg:+.1f}%.{vtxt} Favour pullbacks to support over chasing.",
         "worried": f"Risk-off. S&P 500 {chg:+.1f}%.{vtxt} Tighten stops, cut size, wait for the dust to settle.",
     }
@@ -559,6 +671,9 @@ if __name__ == "__main__":
 
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)  # ETFs have no fundamentals: don't spam 404s
     ensure_classic()
+    if os.environ.get("FINVISION_BOT", "1") != "0":
+        from app.live.bot import get_bot
+        get_bot().start()  # paper-trading bot: trades in market hours, studies after the close
     port = int(os.environ.get("FINVISION_GAME_PORT", "8600"))
     if "--no-browser" not in sys.argv:
         threading.Timer(1.5, lambda: webbrowser.open(f"http://localhost:{port}")).start()

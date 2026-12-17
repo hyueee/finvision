@@ -10,6 +10,7 @@ export const ICONS: Record<string, ReactElement> = {
   arena: <svg viewBox="0 0 24 24" {...P}><path d="M4 20L16 8M14 4h6v6M20 20L8 8M10 4H4v6" /></svg>,
   career: <svg viewBox="0 0 24 24" {...P}><path d="M12 3l3 6 6 1-4.5 4 1 6-5.5-3-5.5 3 1-6L3 10l6-1z" /></svg>,
   armory: <svg viewBox="0 0 24 24" {...P}><rect x="3" y="4" width="18" height="16" /><path d="M3 9h18M8 4v16" /></svg>,
+  desk: <svg viewBox="0 0 24 24" {...P}><rect x="3" y="4" width="18" height="13" /><path d="M7 13l3-3 3 2 4-5M8 21h8M12 17v4" /></svg>,
   loadout: <svg viewBox="0 0 24 24" {...P}><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><rect x="14" y="4" width="4" height="4" /><rect x="8" y="10" width="4" height="4" /><rect x="16" y="16" width="4" height="4" /></svg>,
 };
 

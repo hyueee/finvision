@@ -54,13 +54,13 @@ export function Armory({ slug, classicUrl, go }: { slug?: string; classicUrl?: s
       </div>
       <div>
         {cur ? (
-          <Panel title={cur.name} idx="ARMORY" right={<a className="btn sm" href={`${base}/${cur.slug}`} target="_blank" rel="noreferrer">Pop out ↗</a>}>
-            {!loaded && <div className="muted mono" style={{ marginBottom: 8 }}>Loading module from the Classic engine… (first load can take ~10s)</div>}
+          <Panel title={cur.name} idx="TOOLS" right={<a className="btn sm" href={`${base}/${cur.slug}`} target="_blank" rel="noreferrer">Pop out ↗</a>}>
+            {!loaded && <div className="muted mono" style={{ marginBottom: 8 }}>Loading the tool… (first load can take ~10s)</div>}
             <iframe key={cur.slug} className="tool-frame" title={cur.name} src={`${base}/${cur.slug}?embed=true&embed_options=dark_theme&fv=game`} onLoad={() => setLoaded(true)} />
           </Panel>
         ) : (
-          <Panel title="Armory" idx="ALL TOOLS">
-            <p className="sub" style={{ marginTop: 0 }}>Every Classic tool runs here inside the game, so you never need to leave.</p>
+          <Panel title="Tools" idx="ALL TOOLS">
+            <p className="sub" style={{ marginTop: 0 }}>Every Classic tool, inside the same app.</p>
             {TOOLS.map((g) => (
               <div key={g.group} style={{ marginBottom: 18 }}>
                 <div className="label" style={{ marginBottom: 8 }}>{g.group}</div>

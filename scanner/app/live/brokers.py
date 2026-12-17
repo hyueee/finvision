@@ -1,0 +1,554 @@
+"""Paper-trading brokers for the live AI bot. PAPER ONLY: no code path here can reach a real account.
+
+Brokers (choose with FINVISION_BROKER = auto | moomoo | alpaca | local):
+  moomoo  Moomoo OpenAPI via the OpenD gateway (127.0.0.1:11111), trd_env fixed to SIMULATE.
+          Paper stock and paper option accounts are separate; both are discovered automatically.
+  alpaca  Alpaca paper endpoint (TradingClient(paper=True)); needs ALPACA_API_KEY / ALPACA_SECRET_KEY.
+  local   Built-in simulator on Yahoo prices (works with no account; fills at last price ± slippage).
+auto tries moomoo, then alpaca, then local.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+
+import pandas as pd
+
+SCANNER_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LIVE_DIR = os.path.join(SCANNER_DIR, "data", "live")
+
+
+class RealTradingBlocked(RuntimeError):
+    """Raised if anything tries to leave the paper environment."""
+
+
+@dataclass
+class Position:
+    symbol: str          # stock ticker, or option code e.g. AAPL270115C00200000
+    qty: float
+    avg_cost: float
+    price: float
+    kind: str = "stock"  # stock | option
+    underlying: str = ""
+    multiplier: int = 1
+
+    @property
+    def market_value(self) -> float:
+        return self.qty * self.price * self.multiplier
+
+    @property
+    def unrealized(self) -> float:
+        return (self.price - self.avg_cost) * self.qty * self.multiplier
+
+    def as_dict(self) -> dict:
+        return {"symbol": self.symbol, "qty": self.qty, "avg_cost": round(self.avg_cost, 4), "price": round(self.price, 4),
+                "kind": self.kind, "underlying": self.underlying or self.symbol, "multiplier": self.multiplier,
+                "market_value": round(self.market_value, 2), "unrealized": round(self.unrealized, 2),
+                "unrealized_pct": round((self.price / self.avg_cost - 1) * 100, 2) if self.avg_cost else 0.0}
+
+
+@dataclass
+class Account:
+    cash: float
+    equity: float
+    buying_power: float
+    currency: str = "USD"
+    extra: dict = field(default_factory=dict)
+
+
+# ── market data (Yahoo; shared by every broker for bars/quotes it cannot stream) ──
+
+def _yf_quote_one(sym: str) -> dict | None:
+    import yfinance as yf
+    t = yf.Ticker(sym)
+    df = t.history(period="2d", interval="1m", prepost=False, auto_adjust=False)
+    if df is None or df.empty:
+        return None
+    last = df.iloc[-1]
+    day = df[df.index.date == df.index[-1].date()]
+    prev = df[df.index.date < df.index[-1].date()]
+    prev_close = float(prev["Close"].iloc[-1]) if len(prev) else float(day["Open"].iloc[0])
+    return {"symbol": sym, "price": float(last["Close"]), "prev_close": prev_close,
+            "change_pct": (float(last["Close"]) / prev_close - 1) * 100 if prev_close else 0.0,
+            "volume": float(day["Volume"].sum()), "high": float(day["High"].max()), "low": float(day["Low"].min()),
+            "open": float(day["Open"].iloc[0]), "time": df.index[-1].isoformat()}
+
+
+def yf_quotes(symbols: list[str]) -> dict[str, dict]:
+    from concurrent.futures import ThreadPoolExecutor
+    symbols = list(dict.fromkeys(s for s in symbols if s))
+    out: dict[str, dict] = {}
+    if not symbols:
+        return out
+    with ThreadPoolExecutor(max_workers=min(16, len(symbols))) as pool:
+        for sym, q in zip(symbols, pool.map(lambda s: _safe(_yf_quote_one, s), symbols)):
+            if q:
+                out[sym] = q
+    return out
+
+
+def _safe(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except Exception:
+        return None
+
+
+_TF = {"1m": ("1m", "2d"), "5m": ("5m", "10d"), "15m": ("15m", "30d"), "1h": ("60m", "90d"), "1d": ("1d", "2y")}
+
+
+def yf_bars(sym: str, tf: str = "5m") -> pd.DataFrame:
+    import yfinance as yf
+    interval, period = _TF.get(tf, _TF["5m"])
+    df = yf.Ticker(sym).history(period=period, interval=interval, prepost=False, auto_adjust=True)
+    if df is None or df.empty:
+        return pd.DataFrame()
+    df.index = pd.to_datetime(df.index)
+    return df[["Open", "High", "Low", "Close", "Volume"]]
+
+
+def yf_option_chain(sym: str, min_dte: int = 21, max_dte: int = 60) -> list[dict]:
+    """Calls and puts for the first expiry inside [min_dte, max_dte] days."""
+    import yfinance as yf
+    t = yf.Ticker(sym)
+    today = datetime.now().date()
+    exps = [e for e in (t.options or []) if min_dte <= (pd.Timestamp(e).date() - today).days <= max_dte]
+    if not exps:
+        return []
+    exp = exps[0]
+    ch = t.option_chain(exp)
+    rows = []
+    for kind, df in (("C", ch.calls), ("P", ch.puts)):
+        for _, r in df.iterrows():
+            bid, ask = float(r.get("bid") or 0), float(r.get("ask") or 0)
+            mid = (bid + ask) / 2 if bid and ask else float(r.get("lastPrice") or 0)
+            rows.append({"code": r["contractSymbol"], "underlying": sym, "type": kind, "strike": float(r["strike"]),
+                         "expiry": exp, "dte": (pd.Timestamp(exp).date() - today).days, "bid": bid, "ask": ask, "mid": mid,
+                         "iv": float(r.get("impliedVolatility") or 0), "oi": float(r.get("openInterest") or 0),
+                         "volume": float(r.get("volume") or 0)})
+    return rows
+
+
+# ── base ─────────────────────────────────────────────────────────────────────
+
+class Broker:
+    name = "base"
+    paper = True
+
+    def connected(self) -> bool: return True
+    def account(self) -> Account: raise NotImplementedError
+    def positions(self) -> list[Position]: raise NotImplementedError
+    def orders(self, n: int = 50) -> list[dict]: return []
+    def quotes(self, symbols: list[str]) -> dict[str, dict]: return yf_quotes(symbols)
+    def bars(self, sym: str, tf: str = "5m") -> pd.DataFrame: return yf_bars(sym, tf)
+    def option_chain(self, sym: str, min_dte: int = 21, max_dte: int = 60) -> list[dict]: return yf_option_chain(sym, min_dte, max_dte)
+
+    def buy(self, symbol: str, qty: float, price_hint: float, kind: str = "stock", underlying: str = "", reason: str = "") -> dict:
+        raise NotImplementedError
+
+    def sell(self, symbol: str, qty: float, price_hint: float, kind: str = "stock", reason: str = "") -> dict:
+        raise NotImplementedError
+
+    def describe(self) -> dict:
+        return {"name": self.name, "paper": True, "connected": self.connected()}
+
+
+# ── local simulator ──────────────────────────────────────────────────────────
+
+class LocalBroker(Broker):
+    """Paper account kept in data/live/local_account.json. Market orders fill at the live price ± slippage."""
+    name = "local"
+    SLIPPAGE_BPS = 3.0
+    OPT_COMMISSION = 0.65  # per contract, like most US brokers
+
+    def __init__(self, starting_cash: float = 1_000_000.0, path: str | None = None):
+        self.path = path or os.path.join(LIVE_DIR, "local_account.json")
+        self.lock = threading.Lock()
+        self.state = self._load() or {"cash": starting_cash, "start": starting_cash, "positions": {}, "orders": []}
+
+    def _load(self):
+        try:
+            with open(self.path, encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return None
+
+    def _save(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(self.state, fh, indent=1)
+        os.replace(tmp, self.path)
+
+    def _mark(self, positions: dict) -> dict[str, float]:
+        stocks = [p["underlying"] if p["kind"] == "stock" else None for p in positions.values()]
+        q = yf_quotes([s for s in stocks if s])
+        px = {s: v["price"] for s, v in q.items()}
+        for code, p in positions.items():
+            if p["kind"] == "option":
+                px[code] = _option_mark(p) or p.get("last", p["avg_cost"])
+        return px
+
+    def positions(self) -> list[Position]:
+        with self.lock:
+            pos = dict(self.state["positions"])
+        px = self._mark(pos)
+        out = []
+        for code, p in pos.items():
+            price = px.get(code if p["kind"] == "option" else p["underlying"], p.get("last", p["avg_cost"]))
+            p["last"] = price
+            out.append(Position(code, p["qty"], p["avg_cost"], price, p["kind"], p["underlying"], p["multiplier"]))
+        return out
+
+    def account(self) -> Account:
+        pos = self.positions()
+        mv = sum(p.market_value for p in pos)
+        cash = self.state["cash"]
+        return Account(cash=cash, equity=cash + mv, buying_power=cash, extra={"start": self.state.get("start")})
+
+    def orders(self, n: int = 50) -> list[dict]:
+        return list(reversed(self.state["orders"][-n:]))
+
+    def _fill(self, side: str, symbol: str, qty: float, price: float, kind: str, underlying: str, reason: str) -> dict:
+        mult = 100 if kind == "option" else 1
+        slip = price * self.SLIPPAGE_BPS / 1e4
+        fill = price + slip if side == "BUY" else price - slip
+        fee = self.OPT_COMMISSION * qty if kind == "option" else 0.0
+        with self.lock:
+            pos = self.state["positions"]
+            if side == "BUY":
+                cost = fill * qty * mult + fee
+                if cost > self.state["cash"]:
+                    return {"ok": False, "error": "insufficient paper cash"}
+                self.state["cash"] -= cost
+                p = pos.get(symbol)
+                if p:
+                    tot = p["qty"] + qty
+                    p["avg_cost"] = (p["avg_cost"] * p["qty"] + fill * qty) / tot
+                    p["qty"] = tot
+                else:
+                    pos[symbol] = {"code": symbol, "qty": qty, "avg_cost": fill, "kind": kind, "underlying": underlying or symbol,
+                                   "multiplier": mult, "opened": datetime.now().isoformat(timespec="seconds"), "last": fill}
+            else:
+                p = pos.get(symbol)
+                if not p or p["qty"] < qty - 1e-9:
+                    return {"ok": False, "error": "no such position"}
+                self.state["cash"] += fill * qty * mult - fee
+                p["qty"] -= qty
+                if p["qty"] <= 1e-9:
+                    del pos[symbol]
+            order = {"id": f"L{int(time.time() * 1000)}", "time": datetime.now().isoformat(timespec="seconds"), "side": side,
+                     "symbol": symbol, "qty": qty, "price": round(fill, 4), "kind": kind, "status": "FILLED", "reason": reason}
+            self.state["orders"].append(order)
+            self.state["orders"] = self.state["orders"][-500:]
+            self._save()
+        return {"ok": True, **order}
+
+    def buy(self, symbol, qty, price_hint, kind="stock", underlying="", reason=""):
+        return self._fill("BUY", symbol, qty, price_hint, kind, underlying, reason)
+
+    def sell(self, symbol, qty, price_hint, kind="stock", reason=""):
+        p = self.state["positions"].get(symbol, {})
+        return self._fill("SELL", symbol, qty, price_hint, p.get("kind", kind), p.get("underlying", symbol), reason)
+
+
+def parse_occ(code: str) -> dict | None:
+    """AAPL270115C00200000 -> underlying, expiry 2027-01-15, type C, strike 200."""
+    und = _underlying_of(code)
+    rest = code[len(und):]
+    if len(rest) != 15:
+        return None
+    try:
+        return {"underlying": und, "expiry": f"20{rest[0:2]}-{rest[2:4]}-{rest[4:6]}", "type": rest[6], "strike": int(rest[7:]) / 1000}
+    except ValueError:
+        return None
+
+
+def _option_mark(p: dict) -> float | None:
+    """Mid price of a held option contract from Yahoo's chain."""
+    import yfinance as yf
+    try:
+        code = p.get("code") or ""
+        info = parse_occ(code)
+        if not info:
+            return None
+        ch = yf.Ticker(info["underlying"]).option_chain(info["expiry"])
+        df = ch.calls if info["type"] == "C" else ch.puts
+        hit = df[df["contractSymbol"] == code]
+        if len(hit):
+            r = hit.iloc[0]
+            bid, ask = float(r.get("bid") or 0), float(r.get("ask") or 0)
+            return (bid + ask) / 2 if bid and ask else float(r.get("lastPrice") or 0)
+    except Exception:
+        return None
+    return None
+
+
+# ── Moomoo (OpenD, SIMULATE only) ───────────────────────────────────────────
+
+def _mm_code(sym: str) -> str:
+    """Ticker or OCC option code -> Moomoo code (options: US.AAPL270115C200000, strike x1000 unpadded)."""
+    if sym.startswith("US."):
+        return sym
+    o = parse_occ(sym)
+    if o:
+        return f"US.{o['underlying']}{sym[len(o['underlying']):len(o['underlying']) + 7]}{int(round(o['strike'] * 1000))}"
+    return f"US.{sym.replace('-', '.')}"
+
+
+def _mm_sym(code: str) -> str:
+    """Moomoo code -> ticker, or OCC code for options."""
+    c = code[3:] if code.startswith("US.") else code
+    und = _underlying_of(c)
+    rest = c[len(und):]
+    if len(rest) >= 8 and rest[:6].isdigit() and rest[6] in "CP" and rest[7:].isdigit():
+        return f"{und}{rest[:7]}{int(rest[7:]):08d}"
+    return c.replace(".", "-")
+
+
+class MoomooBroker(Broker):
+    name = "moomoo"
+
+    def __init__(self, host: str | None = None, port: int | None = None):
+        import socket
+        self.host = host or os.environ.get("MOOMOO_OPEND_HOST", "127.0.0.1")
+        self.port = int(port or os.environ.get("MOOMOO_OPEND_PORT", "11111"))
+        with socket.socket() as sk:  # don't let the SDK spin up retry threads when OpenD isn't running
+            sk.settimeout(1.0)
+            if sk.connect_ex((self.host, self.port)) != 0:
+                raise RuntimeError(f"moomoo: OpenD is not running on {self.host}:{self.port}")
+        import moomoo as mm
+        self.mm = mm
+        self.env = mm.TrdEnv.SIMULATE  # the only environment this class ever uses
+        firm = os.environ.get("MOOMOO_SECURITY_FIRM", "FUTUMY")
+        self.quote_ctx = mm.OpenQuoteContext(host=self.host, port=self.port)
+        self.trd_ctx = mm.OpenSecTradeContext(filter_trdmarket=mm.TrdMarket.US, host=self.host, port=self.port,
+                                              security_firm=getattr(mm.SecurityFirm, firm, mm.SecurityFirm.FUTUMY))
+        self.stock_acc, self.option_acc = self._find_paper_accounts()
+        self.quotes_ok = True
+
+    def _check(self, ret, data):
+        if ret != self.mm.RET_OK:
+            raise RuntimeError(f"moomoo: {data}")
+        return data
+
+    def _find_paper_accounts(self) -> tuple[int, int]:
+        df = self._check(*self.trd_ctx.get_acc_list())
+        sim = df[df["trd_env"] == self.mm.TrdEnv.SIMULATE]
+        if sim.empty:
+            raise RuntimeError("moomoo: no paper (SIMULATE) account visible in OpenD")
+        kind = sim.get("sim_acc_type", pd.Series(["STOCK"] * len(sim), index=sim.index)).astype(str).str.upper()
+        stock = sim[kind.str.contains("STOCK")]
+        opt = sim[kind.str.contains("OPTION")]
+        s_id = int((stock if len(stock) else sim)["acc_id"].iloc[0])
+        o_id = int((opt if len(opt) else sim)["acc_id"].iloc[0])
+        return s_id, o_id
+
+    def _env_guard(self, env):
+        if env != self.mm.TrdEnv.SIMULATE:
+            raise RealTradingBlocked("FinVision only trades paper accounts")
+        return env
+
+    def connected(self) -> bool:
+        try:
+            self._check(*self.trd_ctx.get_acc_list())
+            return True
+        except Exception:
+            return False
+
+    def account(self) -> Account:
+        tot = {"cash": 0.0, "equity": 0.0, "bp": 0.0}
+        for acc in {self.stock_acc, self.option_acc}:
+            df = self._check(*self.trd_ctx.accinfo_query(trd_env=self._env_guard(self.env), acc_id=acc, currency=self.mm.Currency.USD))
+            r = df.iloc[0]
+            tot["cash"] += float(r.get("cash", 0) or 0)
+            tot["equity"] += float(r.get("total_assets", 0) or 0)
+            tot["bp"] += float(r.get("power", r.get("cash", 0)) or 0)
+        return Account(cash=tot["cash"], equity=tot["equity"], buying_power=tot["bp"])
+
+    def positions(self) -> list[Position]:
+        out = []
+        for acc, kind in ((self.stock_acc, "stock"), (self.option_acc, "option")):
+            df = self._check(*self.trd_ctx.position_list_query(trd_env=self._env_guard(self.env), acc_id=acc))
+            for _, r in df.iterrows():
+                qty = float(r.get("qty", 0) or 0)
+                if not qty:
+                    continue
+                code = str(r["code"])
+                is_opt = parse_occ(_mm_sym(code)) is not None
+                out.append(Position(_mm_sym(code), qty, float(r.get("cost_price", 0) or 0), float(r.get("nominal_price", 0) or 0),
+                                    "option" if is_opt else "stock", _underlying_of(_mm_sym(code)) if is_opt else _mm_sym(code),
+                                    100 if is_opt else 1))
+            if self.option_acc == self.stock_acc:
+                break
+        return out
+
+    def orders(self, n: int = 50) -> list[dict]:
+        rows = []
+        for acc in {self.stock_acc, self.option_acc}:
+            df = self._check(*self.trd_ctx.order_list_query(trd_env=self._env_guard(self.env), acc_id=acc))
+            for _, r in df.head(n).iterrows():
+                rows.append({"id": str(r["order_id"]), "time": str(r.get("create_time", "")), "side": str(r.get("trd_side", "")),
+                             "symbol": _mm_sym(str(r["code"])), "qty": float(r.get("qty", 0) or 0),
+                             "price": float(r.get("dealt_avg_price") or r.get("price") or 0), "status": str(r.get("order_status", "")),
+                             "reason": str(r.get("remark", "") or "")})
+        return sorted(rows, key=lambda x: x["time"], reverse=True)[:n]
+
+    def quotes(self, symbols: list[str]) -> dict[str, dict]:
+        if self.quotes_ok and symbols:
+            try:
+                df = self._check(*self.quote_ctx.get_market_snapshot([_mm_code(s) for s in symbols]))
+                out = {}
+                for _, r in df.iterrows():
+                    s = _mm_sym(str(r["code"]))
+                    prev = float(r.get("prev_close_price", 0) or 0)
+                    last = float(r.get("last_price", 0) or 0)
+                    out[s] = {"symbol": s, "price": last, "prev_close": prev, "change_pct": (last / prev - 1) * 100 if prev else 0,
+                              "volume": float(r.get("volume", 0) or 0), "high": float(r.get("high_price", 0) or 0),
+                              "low": float(r.get("low_price", 0) or 0), "open": float(r.get("open_price", 0) or 0),
+                              "time": str(r.get("update_time", "")), "source": "moomoo"}
+                if out:
+                    return out
+            except Exception:
+                self.quotes_ok = False  # no US quote right on OpenAPI: fall back to Yahoo
+        return yf_quotes(symbols)
+
+    def _place(self, side, symbol, qty, price_hint, kind, reason):
+        mm = self.mm
+        acc = self.option_acc if kind == "option" else self.stock_acc
+        code = _mm_code(symbol)
+        # Limit order a little through the market so it fills like a market order but never at a silly price.
+        pad = 0.02 if kind == "option" else 0.002
+        px = price_hint * (1 + pad) if side == "BUY" else price_hint * (1 - pad)
+        px = round(px, 2)
+        ret, data = self.trd_ctx.place_order(price=px, qty=qty, code=code,
+                                             trd_side=mm.TrdSide.BUY if side == "BUY" else mm.TrdSide.SELL,
+                                             order_type=mm.OrderType.NORMAL, trd_env=self._env_guard(self.env),
+                                             acc_id=acc, remark=(reason or "FinVision bot")[:60])
+        if ret != mm.RET_OK:
+            return {"ok": False, "error": str(data)}
+        r = data.iloc[0]
+        return {"ok": True, "id": str(r["order_id"]), "time": datetime.now().isoformat(timespec="seconds"), "side": side,
+                "symbol": symbol, "qty": qty, "price": px, "kind": kind, "status": str(r.get("order_status", "SUBMITTED")), "reason": reason}
+
+    def buy(self, symbol, qty, price_hint, kind="stock", underlying="", reason=""):
+        return self._place("BUY", symbol, qty, price_hint, kind, reason)
+
+    def sell(self, symbol, qty, price_hint, kind="stock", reason=""):
+        return self._place("SELL", symbol, qty, price_hint, kind, reason)
+
+    def option_chain(self, sym, min_dte=21, max_dte=60):
+        return yf_option_chain(sym, min_dte, max_dte)  # Yahoo chain codes map 1:1 to OCC codes Moomoo accepts
+
+    def describe(self):
+        return {**super().describe(), "stock_account": self.stock_acc, "option_account": self.option_acc,
+                "quotes": "moomoo" if self.quotes_ok else "yahoo"}
+
+
+def _underlying_of(code: str) -> str:
+    i = 0
+    while i < len(code) and not code[i].isdigit():
+        i += 1
+    return code[:i] or code
+
+
+# ── Alpaca (paper endpoint only) ────────────────────────────────────────────
+
+class AlpacaBroker(Broker):
+    name = "alpaca"
+
+    def __init__(self):
+        from alpaca.trading.client import TradingClient
+        key, secret = os.environ.get("ALPACA_API_KEY"), os.environ.get("ALPACA_SECRET_KEY")
+        if not key or not secret:
+            raise RuntimeError("alpaca: set ALPACA_API_KEY and ALPACA_SECRET_KEY in .env")
+        self.client = TradingClient(key, secret, paper=True)  # paper=True is fixed: never the live endpoint
+
+    def connected(self):
+        try:
+            self.client.get_account()
+            return True
+        except Exception:
+            return False
+
+    def account(self):
+        a = self.client.get_account()
+        return Account(cash=float(a.cash), equity=float(a.equity), buying_power=float(a.buying_power))
+
+    def positions(self):
+        out = []
+        for p in self.client.get_all_positions():
+            is_opt = str(getattr(p, "asset_class", "")).lower().endswith("option")
+            out.append(Position(p.symbol, float(p.qty), float(p.avg_entry_price), float(p.current_price or 0),
+                                "option" if is_opt else "stock", _underlying_of(p.symbol) if is_opt else p.symbol, 100 if is_opt else 1))
+        return out
+
+    def orders(self, n=50):
+        from alpaca.trading.requests import GetOrdersRequest
+        from alpaca.trading.enums import QueryOrderStatus
+        rows = self.client.get_orders(GetOrdersRequest(status=QueryOrderStatus.ALL, limit=n))
+        return [{"id": str(o.id), "time": str(o.submitted_at), "side": str(o.side).split(".")[-1].upper(), "symbol": o.symbol,
+                 "qty": float(o.qty or 0), "price": float(o.filled_avg_price or 0), "status": str(o.status).split(".")[-1].upper(),
+                 "reason": o.client_order_id or ""} for o in rows]
+
+    def _place(self, side, symbol, qty, reason):
+        from alpaca.trading.requests import MarketOrderRequest
+        from alpaca.trading.enums import OrderSide, TimeInForce
+        try:
+            o = self.client.submit_order(MarketOrderRequest(symbol=symbol, qty=qty, side=OrderSide.BUY if side == "BUY" else OrderSide.SELL,
+                                                            time_in_force=TimeInForce.DAY))
+            return {"ok": True, "id": str(o.id), "time": datetime.now().isoformat(timespec="seconds"), "side": side, "symbol": symbol,
+                    "qty": qty, "price": 0.0, "status": str(o.status).split(".")[-1].upper(), "reason": reason}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def buy(self, symbol, qty, price_hint, kind="stock", underlying="", reason=""):
+        return self._place("BUY", symbol, qty, reason)
+
+    def sell(self, symbol, qty, price_hint, kind="stock", reason=""):
+        return self._place("SELL", symbol, qty, reason)
+
+
+# ── selection ────────────────────────────────────────────────────────────────
+
+_BROKER: Broker | None = None
+_LAST_ERR: dict = {}
+
+
+def get_broker(refresh: bool = False) -> Broker:
+    global _BROKER
+    if _BROKER is not None and not refresh:
+        return _BROKER
+    want = os.environ.get("FINVISION_BROKER", "auto").lower()
+    order = [want] if want in ("moomoo", "alpaca", "local") else ["moomoo", "alpaca", "local"]
+    for name in order:
+        try:
+            if name == "moomoo":
+                _BROKER = MoomooBroker()
+            elif name == "alpaca":
+                _BROKER = AlpacaBroker()
+            else:
+                _BROKER = LocalBroker(float(os.environ.get("FINVISION_LOCAL_CASH", "1000000")))
+            _LAST_ERR.pop(name, None)
+            return _BROKER
+        except Exception as e:
+            _LAST_ERR[name] = str(e)[:200]
+    _BROKER = LocalBroker()
+    return _BROKER
+
+
+def broker_errors() -> dict:
+    return dict(_LAST_ERR)
+
+
+def _finite(x) -> float:
+    try:
+        x = float(x)
+        return x if math.isfinite(x) else 0.0
+    except (TypeError, ValueError):
+        return 0.0

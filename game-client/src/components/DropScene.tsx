@@ -28,14 +28,14 @@ function faceTexture(card: Card | null, back: boolean) {
     ctx.strokeStyle = col; ctx.lineWidth = 5; ctx.shadowBlur = 20;
     ctx.beginPath(); for (let i = 0; i < 6; i++) { const a = (Math.PI / 3) * i - Math.PI / 2; ctx.lineTo(W / 2 + 120 * Math.cos(a), H / 2 - 30 + 120 * Math.sin(a)); } ctx.closePath(); ctx.stroke();
     ctx.fillStyle = "#ffb547"; ctx.font = "700 110px Rajdhani, sans-serif"; ctx.fillText("?", W / 2, H / 2 + 6);
-    ctx.shadowBlur = 0; ctx.fillStyle = "#dce6ee"; ctx.font = "700 40px Rajdhani, sans-serif"; ctx.fillText("SUPPLY DROP", W / 2, H - 120);
-    ctx.fillStyle = col; ctx.font = "600 22px 'JetBrains Mono', monospace"; ctx.fillText("FINVISION // OPS", W / 2, H - 80);
+    ctx.shadowBlur = 0; ctx.fillStyle = "#dce6ee"; ctx.font = "700 40px Rajdhani, sans-serif"; ctx.fillText("DAILY PICK", W / 2, H - 120);
+    ctx.fillStyle = col; ctx.font = "600 22px 'JetBrains Mono', monospace"; ctx.fillText("FINVISION", W / 2, H - 80);
   } else if (card && t) {
     ctx.textAlign = "left"; ctx.shadowBlur = 30; ctx.fillStyle = col; ctx.font = "700 150px Rajdhani, sans-serif"; ctx.fillText(t.t, 36, 150);
     ctx.shadowBlur = 0; ctx.font = "600 26px 'JetBrains Mono', monospace"; ctx.fillText(t.name, 40, 190);
     ctx.fillStyle = "#ffffff"; ctx.shadowColor = col; ctx.shadowBlur = 16; ctx.font = `700 ${card.symbol.length > 5 ? 96 : 124}px Rajdhani, sans-serif`;
     ctx.fillText(card.symbol.replace(".KL", ""), 36, 380);
-    ctx.shadowBlur = 0; ctx.fillStyle = "#8a99a8"; ctx.font = "600 26px 'JetBrains Mono', monospace"; ctx.fillText(card.class.toUpperCase(), 40, 430);
+    ctx.shadowBlur = 0; ctx.fillStyle = "#8a99a8"; ctx.font = "600 26px 'JetBrains Mono', monospace"; ctx.fillText(String(card.setup || card.class).toUpperCase().slice(0, 22), 40, 430);
     for (let i = 0; i < 5; i++) { ctx.fillStyle = i < card.stars ? col : "#1d2630"; ctx.fillRect(40 + i * 86, 470, 76, 10); }
     ctx.fillStyle = "#fff"; ctx.font = "700 92px 'JetBrains Mono', monospace"; ctx.fillText(String(Math.round(card.score ?? 0)), 36, H - 70);
     ctx.fillStyle = "#4a5664"; ctx.font = "600 20px 'JetBrains Mono', monospace"; ctx.fillText("SCORE", 42, H - 160);

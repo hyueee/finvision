@@ -41,10 +41,10 @@ export function Arena({ go, reload, initialTicker }: { go: Go; reload: () => voi
     setJob(null);
   };
 
-  if (!a) return <Panel title="Arena"><div className="muted mono">Loading…</div></Panel>;
+  if (!a) return <Panel title="Paper Trading"><div className="muted mono">Loading…</div></Panel>;
   if (!a.you) {
     return (
-      <Panel title="Arena" idx="PAPER">
+      <Panel title="Paper Trading" idx="YOU VS CLAUDE">
         <div className="versus" style={{ padding: "20px 0" }}>
           <div className="fighter"><div className="av"><YouMark /></div><h3>You</h3></div>
           <div className="vs">VS</div>
@@ -61,7 +61,7 @@ export function Arena({ go, reload, initialTicker }: { go: Go; reload: () => voi
   const lead = a.board[0];
   return (
     <>
-      <Panel title="You vs Claude" idx="ARENA" className="hot">
+      <Panel title="You vs Claude" idx="PAPER TRADING" className="hot" right={<button className="btn sm" onClick={() => go("desk")}>AI Trading Desk →</button>}>
         <div className="versus">
           <div className="fighter">
             <div className="av"><YouMark /></div><h3>You</h3>
@@ -95,7 +95,7 @@ export function Arena({ go, reload, initialTicker }: { go: Go; reload: () => voi
             <input value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} placeholder="Ticker" style={{ width: 120 }} />
             <input type="number" value={amt} min={1000} step={1000} onChange={(e) => setAmt(Number(e.target.value))} style={{ width: 130 }} />
             <button className="btn primary" disabled={!ticker || !!busy}>Buy</button>
-            <button type="button" className="btn" onClick={() => ticker && go("intel", ticker)} disabled={!ticker}>Intel first</button>
+            <button type="button" className="btn" onClick={() => ticker && go("stocks", ticker)} disabled={!ticker}>Intel first</button>
           </form>
           <div className="muted" style={{ marginTop: 8 }}>Cash {fmtMoney(you.cash)} · fills at the latest Yahoo price</div>
           <div className="label" style={{ margin: "18px 0 6px" }}>Open positions</div>
