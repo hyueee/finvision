@@ -511,10 +511,54 @@ def spa(path: str):
     return JSONResponse({"error": "Game client not built. Run: cd game-client && npm install && npm run build"}, 503)
 
 
+def _port_open(port: int) -> bool:
+    import socket
+    with socket.socket() as sk:
+        sk.settimeout(0.5)
+        return sk.connect_ex(("127.0.0.1", port)) == 0
+
+
+def ensure_classic():
+    """Start the Classic Streamlit app (Armory pages) unless it is already up; log to data/logs/classic.log."""
+    import atexit
+    import subprocess
+    if os.environ.get("FINVISION_NO_CLASSIC") == "1":
+        return None
+    log_dir = os.path.join(SCANNER_DIR, "data", "logs")
+    os.makedirs(log_dir, exist_ok=True)
+    pid_path = os.path.join(log_dir, "classic.pid")
+    try:  # a Classic left over from a closed window runs old code: replace it
+        with open(pid_path) as fh:
+            os.kill(int(fh.read().strip()), 15)
+        for _ in range(20):
+            if not _port_open(8501):
+                break
+            time.sleep(0.25)
+    except (OSError, ValueError):
+        pass
+    if _port_open(8501):
+        return None  # something else already serves Classic
+    log = open(os.path.join(log_dir, "classic.log"), "w", encoding="utf-8", errors="replace")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "streamlit", "run", os.path.join(SCANNER_DIR, "app.py"), "--server.port", "8501",
+         "--server.headless", "true", "--browser.gatherUsageStats", "false"],
+        cwd=os.path.dirname(SCANNER_DIR),  # repo root, so .streamlit/config.toml (theme) is picked up
+        stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
+    with open(pid_path, "w") as fh:
+        fh.write(str(proc.pid))
+    atexit.register(lambda: proc.poll() is None and proc.terminate())
+    print("Classic tools starting at http://localhost:8501 (log: scanner/data/logs/classic.log)")
+    return proc
+
+
 if __name__ == "__main__":
+    import logging
     import uvicorn
     import webbrowser
 
+    logging.getLogger("yfinance").setLevel(logging.CRITICAL)  # ETFs have no fundamentals: don't spam 404s
+    ensure_classic()
     port = int(os.environ.get("FINVISION_GAME_PORT", "8600"))
     if "--no-browser" not in sys.argv:
         threading.Timer(1.5, lambda: webbrowser.open(f"http://localhost:{port}")).start()

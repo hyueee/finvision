@@ -25,7 +25,7 @@ export function Aria({ mood = "neutral", size = 72 }: { mood?: Mood; size?: numb
         {[0, 2, 4].map((i) => { const a = (Math.PI / 3) * i - Math.PI / 2; return <rect key={i} x={50 + 34 * Math.cos(a) - 2.5} y={50 + 34 * Math.sin(a) - 2.5} width="5" height="5" fill={c} />; })}
       </motion.g>
       <polygon points={hex(22)} fill="#071016" stroke={c} strokeWidth="1.5" />
-      <motion.circle cx="50" cy="50" r="13" fill={`url(#ac-${mood})`} animate={{ r: [11, 14, 11], opacity: [0.8, 1, 0.8] }} transition={{ repeat: Infinity, duration: fast ? 0.9 : 2.4 }} />
+      <motion.circle cx="50" cy="50" r={12} initial={{ r: 12 }} fill={`url(#ac-${mood})`} animate={{ r: [11, 14, 11], opacity: [0.8, 1, 0.8] }} transition={{ repeat: Infinity, duration: fast ? 0.9 : 2.4 }} />
       <rect x="44" y="49" width="12" height="2" fill="#05070a" opacity=".55" />
     </svg>
   );

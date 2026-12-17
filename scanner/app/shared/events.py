@@ -2,6 +2,10 @@ from app.shared.data_sources import get_earnings_date
 
 
 def get_event_info(symbol: str, soon_days: int = 14) -> dict:
+    from app.shared.marketdata import is_etf
+    if is_etf(symbol):  # funds have no earnings date; skip the Yahoo call
+        return {"has_upcoming_earnings": False, "earnings_date": None, "days_to_earnings": None,
+                "event_tag": "NO_NEAR_EVENT", "event_note": "ETF: no earnings event."}
     try:
         ed_str, days = get_earnings_date(symbol)
         if ed_str is None or days is None:

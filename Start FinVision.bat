@@ -4,7 +4,7 @@ if /i not "%~1"=="--run" (
   copy /y "%~f0" "%TEMP%\finvision_start.bat" >nul
   "%TEMP%\finvision_start.bat" --run "%~dp0."
 )
-rem Double-click to start FinVision Guild (game) + Classic tools. Close this window to stop.
+rem Double-click to start FinVision OPS (game) + Classic tools. Close this window to stop.
 cd /d "%~2"
 title FinVision
 
@@ -50,7 +50,7 @@ echo FinVision OPS is starting at http://localhost:8600
 echo Classic tools run in the background at http://localhost:8501
 echo Keep this window open while you play. Close it to stop FinVision.
 echo.
-start "FinVision Classic" /min python -m streamlit run "scanner\app.py" --server.headless true --browser.gatherUsageStats false
+rem Classic tools (port 8501) are started by game_server.py, log in scanner\data\logs\classic.log
 python "scanner\game_server.py"
 taskkill /FI "WINDOWTITLE eq FinVision Classic*" /T /F >nul 2>&1
 pause

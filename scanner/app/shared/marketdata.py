@@ -95,6 +95,15 @@ def universe(name: str | None = None) -> list[str]:
     return [r["symbol"] for r in universe_rows(name)]
 
 
+_ETFS: set = set()
+
+
+def is_etf(symbol: str) -> bool:
+    if not _ETFS:
+        _ETFS.update(r["symbol"] for r in _read_csv(os.path.join(_DATA, "etfs.csv")))
+    return symbol.upper() in _ETFS
+
+
 _SECTORS: dict = {}
 
 
