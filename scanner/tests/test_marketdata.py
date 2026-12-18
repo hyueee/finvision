@@ -63,7 +63,10 @@ class StoreAndPrescreenTests(unittest.TestCase):
         from app.shared.data_sources import get_daily_history
         with mock.patch("yfinance.Ticker", side_effect=AssertionError("should not hit Yahoo")):
             df = get_daily_history("T7", period="60d")
-        self.assertTrue(40 <= len(df) <= 45)
+        full = fake_ohlcv("T7")
+        expect = int((full.index >= md._period_start("60d").tz_localize(None).normalize()).sum())
+        self.assertLessEqual(abs(len(df) - expect), 1)  # the store slices to the requested period
+        self.assertLess(len(df), len(full))
         # a second prime is a no-op while fresh
         with mock.patch("yfinance.Ticker", fake):
             md.prime_daily(syms)

@@ -21,19 +21,22 @@ const EDITABLE: [string, string, number, number, number][] = [
   ["max_position_pct", "Max position size (% of equity)", 3, 35, 1],
   ["rvol_min", "Min relative volume (x)", 1, 3, 0.05],
   ["target_r", "Profit target (R multiple)", 1, 4, 0.25],
-  ["option_risk_pct", "Premium per option trade (% of equity)", 0.1, 5, 0.1],
+  ["option_risk_pct", "Max loss per option trade (% of equity)", 0.1, 10, 0.5],
+  ["max_open_options", "Max open option positions", 0, 6, 1],
+  ["iv_hv_max", "Skip options when implied vol > x realised", 1, 3, 0.1],
+  ["spread_take_profit_pct", "Close spreads at % of max gain", 30, 90, 5],
   ["swing_min_score", "Swing entry min score", 60, 90, 1],
 ];
 
 const PLAN_LABEL: Record<string, string> = { shares: "Shares", contracts: "Contracts", instrument: "Contract", entry: "Entry", premium: "Premium",
   stop: "Stop", stop_basis: "Stop basis", target: "Target", take_profit: "Take profit", risk_usd: "Risk", max_loss: "Max loss", reward_usd: "Reward",
-  cost: "Cost", position_usd: "Position", exit: "Exit rule" };
+  cost: "Cost", position_usd: "Position", exit: "Exit rule", debit: "Debit", max_gain: "Max gain", reward_risk: "Reward/risk", breakeven: "Breakeven" };
 
 function PlanGrid({ plan }: { plan: Record<string, any> }) {
   return (
     <div className="plan">
       {Object.entries(plan).filter(([k]) => k !== "intent" && PLAN_LABEL[k]).map(([k, v]) => (
-        <div key={k}><span>{PLAN_LABEL[k]}</span> {typeof v === "number" ? (/usd|cost|loss/.test(k) ? fmtMoney(v) : v) : String(v)}</div>
+        <div key={k}><span>{PLAN_LABEL[k]}</span> {typeof v === "number" ? (/usd|cost|loss|gain/.test(k) ? fmtMoney(v) : v) : String(v)}</div>
       ))}
     </div>
   );
@@ -221,6 +224,23 @@ export function Desk({ go }: { go: Go }) {
         </Panel>
       </div>
 
+      <Panel title="What the bot has learned" right={<span className="muted">{d.open_options} option position{d.open_options === 1 ? "" : "s"} open</span>}>
+        {d.learning?.length ? (
+          <div style={{ overflowX: "auto" }}>
+            <table className="data">
+              <thead><tr><th>Strategy</th><th>Trades</th><th>Win rate</th><th>Avg result</th><th>Position size</th><th>Status</th></tr></thead>
+              <tbody>{d.learning.map((l) => (
+                <tr key={l.strategy}>
+                  <td style={{ color: "#fff" }}>{l.strategy.replace(":", " · ").replace("_", " ")}</td><td>{l.trades}</td><td>{l.win_rate}%</td>
+                  <td className={l.expectancy_r >= 0 ? "up" : "down"}>{l.expectancy_r >= 0 ? "+" : ""}{l.expectancy_r.toFixed(2)}R</td>
+                  <td>{l.size === 0 ? "paused" : `x${l.size}`}</td>
+                  <td className="muted" style={{ fontFamily: "var(--f-sans)" }}>{l.paused_until ? `paused until ${l.paused_until}` : l.note}</td>
+                </tr>))}</tbody>
+            </table>
+          </div>
+        ) : <div className="muted">After every closed trade the bot scores that strategy (shares, calls, puts, call/put spreads for each playbook). Losing strategies get smaller or pause; working ones size up 25%, within fixed limits. R = profit divided by the amount risked.</div>}
+      </Panel>
+
       <div className="grid g2">
         <Panel title="Trading rules" idx="RULES" right={<button className="btn sm primary" disabled={!Object.keys(edit).length || busy === "p"}
           onClick={() => {
@@ -235,8 +255,8 @@ export function Desk({ go }: { go: Go }) {
             </div>
           ))}
           <div className="muted" style={{ marginTop: 10 }}>
-            Strategies: <b>ORB</b> opening-range breakout on 5-minute bars (a call instead of shares when volume is extreme), <b>FADE</b> breakdowns via puts when SPY is red,
-            <b> SWING</b> top Swing-scanner names held up to {p.swing_max_days} sessions. Day trades are closed before the bell.
+            Strategies: <b>ORB</b> opening-range breakout on 5-minute bars (a call debit spread instead of shares when volume is extreme), <b>FADE</b> breakdowns via put spreads when SPY is red,
+            <b> SWING</b> top Swing-scanner names as 30-60-day call spreads (shares if none fits), held up to {p.swing_max_days} sessions. Options are skipped when implied volatility is rich or earnings fall before expiry. Day trades close before the bell.
           </div>
         </Panel>
         <Panel title="Self-tuning log" idx="STUDY">

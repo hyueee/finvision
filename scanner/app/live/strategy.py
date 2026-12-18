@@ -31,7 +31,12 @@ BOUNDS = {
     "stop_atr": (0.5, 3.0),
     "entry_until_min": (60, 330),
     "option_rvol": (1.5, 5.0),
-    "option_risk_pct": (0.1, 5.0),
+    "option_risk_pct": (0.1, 10.0),
+    "max_open_options": (0, 6),
+    "spread_min_rr": (0.5, 3.0),
+    "iv_hv_max": (1.0, 3.0),
+    "spread_take_profit_pct": (30, 90),
+    "spread_stop_pct": (25, 70),
     "option_take_profit_pct": (20, 150),
     "option_stop_pct": (20, 60),
     "swing_min_score": (60, 90),
@@ -56,7 +61,16 @@ class Params:
     entry_until_min: int = 240           # no new intraday entries after open + N minutes
     use_options: bool = True
     option_rvol: float = 2.5
-    option_risk_pct: float = 2.0         # % of bot equity in premium per option trade
+    option_risk_pct: float = 5.0         # % of bot equity paid in premium / debit per option trade (= its max loss)
+    max_open_options: int = 2
+    use_spreads: bool = True             # debit spreads first (cheaper, defined risk); single leg only if no spread fits
+    spread_min_rr: float = 1.0           # spread must pay at least 1x its cost at the short strike
+    iv_hv_max: float = 1.5               # skip buying options when implied vol > 1.5x realised vol
+    spread_take_profit_pct: float = 60.0 # close a spread at 60% of its max gain
+    spread_stop_pct: float = 50.0        # close a spread after losing 50% of the debit
+    swing_options: bool = True           # swing setups as 30-60 DTE call spreads when they fit the budget
+    swing_opt_min_dte: int = 30
+    swing_opt_max_dte: int = 60
     option_take_profit_pct: float = 60.0
     option_stop_pct: float = 35.0
     option_min_dte: int = 14

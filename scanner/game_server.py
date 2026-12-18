@@ -217,15 +217,15 @@ def desk_study():
 
 @app.post("/api/desk/flatten")
 def desk_flatten():
-    """Close every position the bot opened (paper)."""
+    """Close every position the bot opened (paper): shares, options and both legs of spreads."""
     from app.live.bot import get_bot
     from app.live.brokers import get_broker
     bot, b = get_bot(), get_broker()
+    positions = {x.symbol: x for x in b.positions()}
     n = 0
-    for pos in b.positions():
-        if pos.symbol in bot.state["managed"]:
-            bot._exit(b, pos, "closed by you")
-            n += 1
+    for key, m in list(bot.state["managed"].items()):
+        bot._close(b, key, m, positions, "closed by you", "You asked the bot to close all of its positions.")
+        n += 1
     bot.save()
     return {"closed": n, **desk(fresh=True)}
 

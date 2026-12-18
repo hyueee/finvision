@@ -24,12 +24,14 @@ import threading
 import time
 import traceback
 
+import numpy as np
 import pandas as pd
 
 from app.live import clock
 from app.live.brokers import LIVE_DIR, LocalBroker, broker_errors, get_broker, yf_bars
-from app.live.strategy import (Params, daily_atr, option_budget, orb_signal, pick_option, session_bars, size_option,
-                               size_stock, volume_baseline)
+from app.live import learning
+from app.live.options import enrich, fill_price, hist_vol, pick_single, pick_spread, vol_check
+from app.live.strategy import Params, daily_atr, option_budget, orb_signal, session_bars, size_stock, volume_baseline
 
 STATE_PATH = os.path.join(LIVE_DIR, "bot.json")
 CORE = ["SPY", "QQQ", "AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "TSLA", "AMD", "AVGO", "NFLX", "JPM", "XOM", "LLY", "COST"]
@@ -72,8 +74,10 @@ class LiveBot:
         if raw and "capital_usd" not in raw:  # upgrade from the $1M version: small-account sizing
             raw.update(SMALL_ACCOUNT)
             st["needs_capital_reset"] = True
+        if raw and "use_spreads" not in raw and raw.get("capital_usd", 0) < 25_000:  # options v2: 5% budget for small accounts
+            raw["option_risk_pct"] = max(5.0, float(raw.get("option_risk_pct", 0)))
         st["params"] = Params.from_dict(raw).to_dict()
-        for k, v in (("managed", {}), ("history", []), ("log", []), ("tuning", []), ("day", {}), ("journal", []), ("skips", {})):
+        for k, v in (("managed", {}), ("history", []), ("log", []), ("tuning", []), ("day", {}), ("journal", []), ("skips", {}), ("learning", {})):
             st.setdefault(k, v)
         st.setdefault("books", {"capital": st["params"]["capital_usd"], "realized": 0.0, "since": clock.trade_date()})
         return st
@@ -119,13 +123,25 @@ class LiveBot:
         """Bot equity = capital + realised P/L on its trades + unrealised P/L on its open positions."""
         b = self.state["books"]
         unreal, mv = 0.0, 0.0
-        for sym, pos in (positions or {}).items():
-            if sym in self.state["managed"]:
-                unreal += pos.unrealized
-                mv += pos.market_value
+        positions = positions or {}
+        for key, m in self.state["managed"].items():
+            for code in self._legs(key, m):
+                pos = positions.get(code)
+                if pos:
+                    unreal += pos.unrealized
+                    mv += pos.market_value
         equity = b["capital"] + b["realized"] + unreal
         return {"capital": b["capital"], "realized": round(b["realized"], 2), "unrealized": round(unreal, 2),
                 "equity": round(equity, 2), "invested": round(mv, 2), "cash": round(equity - mv, 2), "since": b.get("since")}
+
+    @staticmethod
+    def _legs(key: str, m: dict) -> list[str]:
+        if m.get("kind") == "spread":
+            return [m["legs"]["long"], m["legs"]["short"]]
+        return [key]
+
+    def open_options(self) -> int:
+        return sum(1 for m in self.state["managed"].values() if m.get("kind") in ("option", "spread"))
 
     def set_capital(self, capital: float, reason: str = "you changed it"):
         b = get_broker()
@@ -219,7 +235,7 @@ class LiveBot:
         day["pl"], day["equity"] = round(day_pl, 2), bk["equity"]
 
         for sym, m in list(self.state["managed"].items()):  # forget orders the broker never filled
-            if sym not in positions and (time.time() - m.get("ts", 0)) > 180:
+            if self._legs(sym, m)[0] not in positions and (time.time() - m.get("ts", 0)) > 180:
                 self.state["managed"].pop(sym, None)
                 self.log("system", f"{sym}: order not filled within 3 minutes, removed from the plan.", symbol=m.get("underlying"),
                          why=["Limit order didn't fill (price moved away). Not chasing it."])
@@ -230,8 +246,8 @@ class LiveBot:
                      why=[f"Loss reached {p.daily_loss_limit_pct:g}% of the day's starting equity.",
                           "Stopping after a bad day prevents revenge trading; swing positions keep their own stops."])
             for sym, m in list(self.state["managed"].items()):
-                if m["playbook"] != "SWING" and sym in positions:
-                    self._exit(b, positions[sym], "daily loss limit", "Risk rule: the day's loss limit was hit, so every day trade is closed.")
+                if m["playbook"] != "SWING":
+                    self._close(b, sym, m, positions, "daily loss limit", "Risk rule: the day's loss limit was hit, so every day trade is closed.")
         if not day["protect"] and day_pl >= p.daily_target_usd:
             day["protect"] = True
             moved = [s for s, m in self.state["managed"].items() if m["playbook"] != "SWING" and m.get("kind") == "stock"]
@@ -260,15 +276,13 @@ class LiveBot:
         "otp": "Option gained enough to hit the take-profit rule. Locking it in before time decay or a reversal eats it.",
         "osl": "Option lost the maximum allowed. Exiting before the premium decays further.",
         "time": "Swing trade held for the maximum number of sessions without reaching target. Freeing the capital.",
+        "stp": "Spread reached the take-profit share of its maximum gain. The last part of a spread's profit comes slowly and carries the most risk.",
+        "ssl": "Spread lost the maximum allowed share of its cost. The move isn't happening; preserving the rest of the debit.",
+        "ustop": "The stock itself broke the level that invalidates the trade idea, so the option position goes too.",
+        "dte": "Close to expiry: time decay accelerates in the last week, so swing options are closed before it.",
     }
 
-    def _exit(self, b, pos, reason: str, why: str):
-        m = self.state["managed"].get(pos.symbol, {})
-        r = b.sell(pos.symbol, pos.qty, pos.price, kind=pos.kind, reason=reason[:60])
-        if not r.get("ok"):
-            self.log("error", f"Sell {pos.symbol} failed: {r.get('error')}", symbol=pos.underlying)
-            return
-        pnl = (pos.price - pos.avg_cost) * pos.qty * pos.multiplier
+    def _record(self, key: str, m: dict, pnl: float, reason: str, why: str, entry_px: float, exit_px: float, qty: float, symbol_label: str):
         d = self.state["day"]
         d["trades"] = d.get("trades", 0) + 1
         d["wins"] = d.get("wins", 0) + (1 if pnl > 0 else 0)
@@ -276,49 +290,122 @@ class LiveBot:
         self.state["books"]["realized"] = round(self.state["books"].get("realized", 0) + pnl, 2)
         risk = m.get("risk_usd") or 0
         r_mult = pnl / risk if risk else None
-        self.state["journal"].append({"time": _now(), "symbol": pos.symbol, "underlying": pos.underlying, "kind": pos.kind,
-                                      "playbook": m.get("playbook", "?"), "qty": pos.qty, "entry": round(pos.avg_cost, 4),
-                                      "exit": round(pos.price, 4), "pnl": round(pnl, 2), "r": round(r_mult, 2) if r_mult is not None else None,
-                                      "reason": reason, "why": why, "intent": m.get("intent"), "entry_why": m.get("why"),
-                                      "opened": m.get("opened")})
+        self.state["journal"].append({"time": _now(), "symbol": symbol_label, "underlying": m.get("underlying", key), "kind": m.get("kind", "stock"),
+                                      "instrument": learning.instrument(m), "playbook": m.get("playbook", "?"), "qty": qty,
+                                      "entry": round(entry_px, 4), "exit": round(exit_px, 4), "pnl": round(pnl, 2),
+                                      "r": round(r_mult, 2) if r_mult is not None else None, "reason": reason, "why": why,
+                                      "intent": m.get("intent"), "entry_why": m.get("why"), "opened": m.get("opened"), "rvol": m.get("rvol")})
         self.state["journal"] = self.state["journal"][-2000:]
-        self.state["managed"].pop(pos.symbol, None)
-        self.log("sell", f"SELL {pos.qty:g} {pos.symbol} @ {pos.price:.2f} · {reason} · P/L {pnl:+,.2f}"
-                         + (f" ({r_mult:+.1f}R)" if r_mult is not None else ""), symbol=pos.underlying,
-                 why=[why, f"Bought at {pos.avg_cost:.2f}. Plan at entry: {m.get('intent', 'n/a')}"])
+        self.state["managed"].pop(key, None)
+        self.log("sell", f"CLOSE {symbol_label} @ {exit_px:.2f} · {reason} · P/L {pnl:+,.2f}" + (f" ({r_mult:+.1f}R)" if r_mult is not None else ""),
+                 symbol=m.get("underlying", key), why=[why, f"Opened at {entry_px:.2f}. Plan at entry: {m.get('intent', 'n/a')}"])
+        learning.on_close(self, m, r_mult, pnl)
+
+    def _close(self, b, key: str, m: dict, positions: dict, reason: str, why: str):
+        """Close a managed position (shares, single option, or both legs of a spread)."""
+        if m.get("kind") == "spread":
+            lo, sh = m["legs"]["long"], m["legs"]["short"]
+            q = b.option_quotes([lo, sh])
+            if lo not in q or sh not in q:
+                self.log("error", f"No quotes for {m['label']} legs; will retry", symbol=m["underlying"])
+                return
+            px_lo, px_sh = fill_price(q[lo], "SELL"), fill_price(q[sh], "BUY")
+            r1 = b.sell(lo, m["qty"], px_lo, kind="option", reason=reason[:60])
+            if not r1.get("ok"):
+                self.log("error", f"Close {m['label']} long leg failed: {r1.get('error')}", symbol=m["underlying"])
+                return
+            if m.get("short_open", True):
+                r2 = b.buy(sh, m["qty"], px_sh, kind="option", underlying=m["underlying"], reason=reason[:60])
+                if not r2.get("ok"):
+                    self.log("error", f"Buy-to-close {sh} failed: {r2.get('error')}. Check the broker.", symbol=m["underlying"])
+            net = px_lo - (px_sh if m.get("short_open", True) else 0)
+            pnl = (net - m["debit"]) * 100 * m["qty"] - 2 * 0.65 * m["qty"]
+            self._record(key, m, pnl, reason, why, m["debit"], net, m["qty"], m["label"])
+            return
+        pos = positions.get(key)
+        if not pos:
+            return
+        price = pos.price
+        if pos.kind == "option":
+            q = b.option_quotes([key]).get(key)
+            price = fill_price(q, "SELL") if q else pos.price
+        r = b.sell(key, pos.qty, price, kind=pos.kind, reason=reason[:60])
+        if not r.get("ok"):
+            self.log("error", f"Sell {key} failed: {r.get('error')}", symbol=pos.underlying)
+            return
+        pnl = (price - pos.avg_cost) * pos.qty * pos.multiplier
+        self._record(key, m, pnl, reason, why, pos.avg_cost, price, pos.qty, m.get("label", key))
+
+    def _exit(self, b, pos, reason: str, why: str):  # kept for callers that hold a Position
+        m = self.state["managed"].get(pos.symbol)
+        if m:
+            self._close(b, pos.symbol, m, {pos.symbol: pos}, reason, why)
 
     def _manage_exits(self, b, positions: dict, p: Params):
         mtc = clock.minutes_to_close()
-        for sym, pos in positions.items():
-            m = self.state["managed"].get(sym)
-            if not m:
-                continue  # not ours (e.g. a manual trade in the broker app)
-            pb = m["playbook"]
-            if pos.kind == "option":
-                chg = (pos.price / pos.avg_cost - 1) * 100 if pos.avg_cost else 0
-                if chg >= p.option_take_profit_pct:
-                    self._exit(b, pos, f"option take-profit {chg:+.0f}%", self.EXIT_WHY["otp"])
-                elif chg <= -p.option_stop_pct:
-                    self._exit(b, pos, f"option stop {chg:+.0f}%", self.EXIT_WHY["osl"])
-                elif pb != "SWING" and mtc <= 10:
-                    self._exit(b, pos, "flat before close", self.EXIT_WHY["flat"])
+        und_q = None
+        for key, m in list(self.state["managed"].items()):
+            pb, kind = m["playbook"], m.get("kind", "stock")
+            intraday = pb != "SWING"
+            if kind in ("option", "spread"):
+                if und_q is None:
+                    und_q = b.quotes(list({x["underlying"] for x in self.state["managed"].values() if x.get("kind") in ("option", "spread")}))
+                spot = (und_q.get(m["underlying"]) or {}).get("price")
+                if kind == "spread":
+                    q = b.option_quotes([m["legs"]["long"], m["legs"]["short"]])
+                    if len(q) < 2:
+                        continue
+                    value = fill_price(q[m["legs"]["long"]], "SELL") - fill_price(q[m["legs"]["short"]], "BUY")
+                    gain = (value - m["debit"]) * 100 * m["qty"]
+                    m["mark"], m["unrealized"] = round(value, 2), round(gain, 2)
+                    if gain >= m["max_gain"] * m["qty"] * p.spread_take_profit_pct / 100:
+                        self._close(b, key, m, positions, f"spread take-profit ({gain:+,.0f})", self.EXIT_WHY["stp"])
+                        continue
+                    if gain <= -m["debit"] * 100 * m["qty"] * p.spread_stop_pct / 100:
+                        self._close(b, key, m, positions, f"spread stop ({gain:+,.0f})", self.EXIT_WHY["ssl"])
+                        continue
+                else:
+                    pos = positions.get(key)
+                    if not pos:
+                        continue
+                    chg = (pos.price / pos.avg_cost - 1) * 100 if pos.avg_cost else 0
+                    if chg >= p.option_take_profit_pct:
+                        self._close(b, key, m, positions, f"option take-profit {chg:+.0f}%", self.EXIT_WHY["otp"])
+                        continue
+                    if chg <= -p.option_stop_pct:
+                        self._close(b, key, m, positions, f"option stop {chg:+.0f}%", self.EXIT_WHY["osl"])
+                        continue
+                us = m.get("underlying_stop")
+                if spot and us and ((m.get("side", "LONG") == "LONG" and spot <= us) or (m.get("side") == "SHORT" and spot >= us)):
+                    self._close(b, key, m, positions, f"{m['underlying']} hit {us:.2f}", self.EXIT_WHY["ustop"])
+                elif intraday and mtc <= 10:
+                    self._close(b, key, m, positions, "flat before close", self.EXIT_WHY["flat"])
+                elif not intraday and m.get("expiry") and (pd.Timestamp(m["expiry"]) - pd.Timestamp(clock.trade_date())).days <= 7:
+                    self._close(b, key, m, positions, "7 days to expiry", self.EXIT_WHY["dte"])
+                elif not intraday and self._held_sessions(m) >= p.swing_max_days:
+                    self._close(b, key, m, positions, f"time stop {p.swing_max_days} sessions", self.EXIT_WHY["time"])
+                continue
+            pos = positions.get(key)
+            if not pos:
                 continue
             px = pos.price
-            if pb != "SWING" and mtc <= 10:
-                self._exit(b, pos, "flat before close", self.EXIT_WHY["flat"])
+            if intraday and mtc <= 10:
+                self._close(b, key, m, positions, "flat before close", self.EXIT_WHY["flat"])
             elif px <= m["stop"]:
-                self._exit(b, pos, f"stop {m['stop']:.2f}", self.EXIT_WHY["stop"])
+                self._close(b, key, m, positions, f"stop {m['stop']:.2f}", self.EXIT_WHY["stop"])
             elif px >= m["target"]:
-                self._exit(b, pos, f"target {m['target']:.2f}", self.EXIT_WHY["target"])
+                self._close(b, key, m, positions, f"target {m['target']:.2f}", self.EXIT_WHY["target"])
             elif pb == "SWING":
-                opened = pd.Timestamp(m.get("opened", _now()))
-                held = (pd.Timestamp(clock.trade_date()) - opened.normalize()).days
-                if held >= p.swing_max_days * 7 / 5:
-                    self._exit(b, pos, f"time stop {p.swing_max_days} sessions", self.EXIT_WHY["time"])
+                if self._held_sessions(m) >= p.swing_max_days:
+                    self._close(b, key, m, positions, f"time stop {p.swing_max_days} sessions", self.EXIT_WHY["time"])
                 elif px > m["entry"] + m.get("risk", 0) and m["stop"] < m["entry"]:
                     m["stop"] = m["entry"]
-                    self.log("adjust", f"{sym}: stop raised to breakeven {m['entry']:.2f}", symbol=sym,
+                    self.log("adjust", f"{key}: stop raised to breakeven {m['entry']:.2f}", symbol=key,
                              why=["Trade is up more than 1R, so the worst case is now a scratch, not a loss."])
+
+    def _held_sessions(self, m: dict) -> int:
+        opened = pd.Timestamp(m.get("opened", _now())).normalize()
+        return int(np.busday_count(opened.date(), pd.Timestamp(clock.trade_date()).date()))
 
     # ── entries ──
     def watchlist(self) -> list[str]:
@@ -413,45 +500,113 @@ class LiveBot:
             f"S&P 500 (SPY) {sig.get('spy_chg', 0):+.2f}% today.",
         ]
 
+    def _try_option(self, b, bk: dict, sym: str, side: str, spot: float, target: float, und_stop: float, playbook: str,
+                    min_dte: int, max_dte: int, why: list[str], rvol: float | None, intraday: bool) -> str:
+        """Open a debit spread (preferred) or a single option. Returns 'opened', or the reason it didn't."""
+        p = self.params
+        kind = "C" if side == "LONG" else "P"
+        inst = ("call" if kind == "C" else "put")
+        if self.open_options() >= p.max_open_options:
+            return f"already holding {p.max_open_options} option positions"
+        w_sp = learning.weight(self, f"{playbook}:{inst}_spread")
+        w_single = learning.weight(self, f"{playbook}:{inst}")
+        budget = option_budget(bk["equity"], p, bk["cash"])
+        chain = _try(b.option_chain, sym, min_dte, max_dte) or []
+        if not chain:
+            return "no option chain"
+        enrich(chain, spot)
+        dly = _try(self._daily_bars, sym)
+        hv = hist_vol(dly["Close"].to_numpy()) if dly is not None and len(dly) > 21 else None
+        ev = _try(_event, sym) or {}
+        ok, vol_note = vol_check(chain, spot, hv, p.iv_hv_max, ev.get("days_to_earnings"), max_dte)
+        if not ok:
+            return vol_note
+        greeks = "Moomoo Greeks" if any(o.get("greeks_source") == "moomoo" for o in chain) else "Black-Scholes delta from implied vol"
+        if p.use_spreads and w_sp > 0:
+            sp = pick_spread(chain, kind, target, min_dte, max_dte, budget * w_sp, p.spread_min_rr)
+            if sp:
+                qty = int((budget * w_sp) // sp["max_loss"])
+                if qty >= 1:
+                    return self._open_spread(b, sym, side, sp, qty, und_stop, playbook, why + [vol_note.capitalize() + ".", f"Strike choice uses {greeks}."], rvol, intraday, w_sp)
+        if w_single > 0:
+            o = pick_single(chain, kind, min_dte, max_dte, budget * w_single)
+            if o:
+                qty = int((budget * w_single) // (fill_price(o, "BUY") * 100))
+                if qty >= 1:
+                    return self._open_single(b, sym, side, o, qty, und_stop, playbook, why + [vol_note.capitalize() + ".", f"Delta {o['adelta']:.2f} ({greeks})."], rvol, intraday, w_single)
+        return f"no {inst} or {inst} spread fits the {_m(budget)} option budget with a tight bid/ask spread"
+
+    def _open_spread(self, b, sym, side, sp, qty, und_stop, playbook, why, rvol, intraday, w) -> str:
+        lo, sh = sp["long"], sp["short"]
+        inst = "call" if lo["type"] == "C" else "put"
+        px_lo, px_sh = fill_price(lo, "BUY"), fill_price(sh, "SELL")
+        r1 = b.buy(lo["code"], qty, px_lo, kind="option", underlying=sym, reason=f"{playbook} {inst} spread long")
+        if not r1.get("ok"):
+            return f"long leg rejected: {r1.get('error')}"
+        r2 = b.sell(sh["code"], qty, px_sh, kind="option", reason=f"{playbook} {inst} spread short")
+        label = f"{sym} {sp['expiry']} {lo['strike']:g}/{sh['strike']:g} {inst} spread"
+        intent = (f"{'Bullish' if side == 'LONG' else 'Bearish'} {inst} spread: profits if {sym} moves past the breakeven {sp['breakeven']:.2f} "
+                  f"toward {sh['strike']:g}. Exit at {self.params.spread_take_profit_pct:g}% of max gain, after losing {self.params.spread_stop_pct:g}% "
+                  f"of the cost, if {sym} crosses {und_stop:.2f}, " + ("or before the close." if intraday else "or 7 days before expiry."))
+        plan = {"instrument": label, "contracts": qty, "debit": sp["debit"], "cost": round(sp["max_loss"] * qty, 2),
+                "max_loss": round(sp["max_loss"] * qty, 2), "max_gain": round(sp["max_gain"] * qty, 2), "reward_risk": sp["reward_risk"],
+                "breakeven": sp["breakeven"], "stop": f"{sym} {und_stop:.2f} / -{self.params.spread_stop_pct:g}%",
+                "exit": "take-profit, stop, close" if intraday else "take-profit, stop, 7 DTE, time stop", "intent": intent}
+        m = {"playbook": playbook, "kind": "spread", "underlying": sym, "side": side, "legs": {"long": lo["code"], "short": sh["code"]},
+             "qty": qty, "debit": sp["debit"], "max_gain": sp["max_gain"], "risk_usd": sp["max_loss"] * qty, "expiry": sp["expiry"],
+             "underlying_stop": und_stop, "label": label, "opened": _now(), "ts": time.time(), "intent": intent, "plan": plan,
+             "why": why, "rvol": rvol, "short_open": bool(r2.get("ok")), "size_weight": w}
+        if not r2.get("ok"):  # broker refused the short leg: run it as a single long option
+            m.update({"kind": "option", "label": lo["code"], "risk_usd": px_lo * 100 * qty})
+            self.state["managed"][lo["code"]] = m
+            self.log("buy", f"BUY {qty} {sym} {lo['strike']:g} {inst} ({lo['expiry']}) @ {px_lo:.2f} · {playbook} (short leg refused)", symbol=sym,
+                     why=why + [f"The broker rejected selling the {sh['strike']:g} leg ({r2.get('error')}), so this is a plain {inst}."], plan=plan)
+            return "opened"
+        self.state["managed"][f"SPREAD:{lo['code']}|{sh['code']}"] = m
+        self.log("buy", f"OPEN {qty}x {label} @ {sp['debit']:.2f} debit · {playbook} · max loss {_m(sp['max_loss'] * qty)}, max gain {_m(sp['max_gain'] * qty)}",
+                 symbol=sym, why=why + [f"A spread costs less than the {inst} alone and caps the loss at the debit; it pays {sp['reward_risk']:.1f}x its cost if {sym} reaches {sh['strike']:g}."]
+                 + ([f"Size x{w:g} from recent results of this strategy."] if w != 1 else []), plan=plan)
+        return "opened"
+
+    def _open_single(self, b, sym, side, o, qty, und_stop, playbook, why, rvol, intraday, w) -> str:
+        inst = "call" if o["type"] == "C" else "put"
+        px = fill_price(o, "BUY")
+        r = b.buy(o["code"], qty, px, kind="option", underlying=sym, reason=f"{playbook} {inst}")
+        if not r.get("ok"):
+            return f"order rejected: {r.get('error')}"
+        cost = px * 100 * qty
+        intent = (f"{'Bullish' if side == 'LONG' else 'Bearish'} {inst}: exit at +{self.params.option_take_profit_pct:g}% / -{self.params.option_stop_pct:g}%, "
+                  f"if {sym} crosses {und_stop:.2f}, " + ("or before the close." if intraday else "or 7 days before expiry."))
+        plan = {"instrument": f"{sym} {o['expiry']} {o['strike']:g} {inst}", "contracts": qty, "premium": px, "cost": round(cost, 2),
+                "max_loss": round(cost * self.params.option_stop_pct / 100, 2), "take_profit": f"+{self.params.option_take_profit_pct:g}%",
+                "stop": f"-{self.params.option_stop_pct:g}% / {sym} {und_stop:.2f}", "exit": "take-profit, stop, close" if intraday else "take-profit, stop, 7 DTE",
+                "intent": intent}
+        self.state["managed"][o["code"]] = {"playbook": playbook, "kind": "option", "underlying": sym, "side": side, "entry": px, "stop": 0, "target": 0,
+                                            "expiry": o["expiry"], "underlying_stop": und_stop, "label": o["code"], "opened": _now(), "ts": time.time(),
+                                            "risk_usd": cost * self.params.option_stop_pct / 100, "intent": intent, "plan": plan, "why": why, "rvol": rvol,
+                                            "size_weight": w}
+        self.log("buy", f"BUY {qty} {sym} {o['strike']:g} {inst} ({o['expiry']}) @ {px:.2f} · {playbook}", symbol=sym,
+                 why=why + ["No spread fit, so a single option near 0.6 delta; the loss is capped by the stop rule."], plan=plan)
+        return "opened"
+
     def _enter(self, b, bk: dict, sym: str, sig: dict, p: Params, playbook: str):
         why = self._signal_why(sym, sig, p)
-        use_opt = p.use_options and (sig["side"] == "SHORT" or sig["conviction"])
-        if use_opt:
-            budget = option_budget(bk["equity"], p, bk["cash"])
-            chain = _try(b.option_chain, sym, p.option_min_dte, p.option_max_dte) or []
-            o = pick_option(chain, sig["entry"], sig["side"], p, budget)
-            if o:
-                qty = size_option(bk["equity"], o["mid"], p, bk["cash"])
-                if qty > 0:
-                    kind = "call" if o["type"] == "C" else "put"
-                    cost = qty * o["mid"] * 100
-                    intent = (f"{'Bullish' if sig['side'] == 'LONG' else 'Bearish'} {kind} for today's move; exit at "
-                              f"+{p.option_take_profit_pct:g}% / -{p.option_stop_pct:g}% or before the close.")
-                    r = b.buy(o["code"], qty, o["mid"], kind="option", underlying=sym, reason=f"{playbook} {kind} rvol {sig['rvol']:.1f}")
-                    if r.get("ok"):
-                        plan = {"instrument": f"{sym} {o['expiry']} {o['strike']:g} {kind}", "contracts": qty, "premium": round(o["mid"], 2),
-                                "cost": round(cost, 2), "max_loss": round(cost * p.option_stop_pct / 100, 2),
-                                "take_profit": f"+{p.option_take_profit_pct:g}%", "stop": f"-{p.option_stop_pct:g}%",
-                                "exit": "take-profit, stop, or 10 min before close", "intent": intent}
-                        self.state["managed"][o["code"]] = {"playbook": playbook, "kind": "option", "underlying": sym, "side": sig["side"],
-                                                            "entry": o["mid"], "stop": 0, "target": 0, "opened": _now(), "ts": time.time(),
-                                                            "risk_usd": cost * p.option_stop_pct / 100, "intent": intent, "plan": plan, "why": why}
-                        self.log("buy", f"BUY {qty} {sym} {o['strike']:g} {kind} ({o['expiry']}) @ {o['mid']:.2f} · {playbook}", symbol=sym,
-                                 why=why + [f"Volume this strong ({sig['rvol']:.1f}x) justifies an option's leverage: "
-                                            f"{qty} contract(s) cost {_m(cost)}, the most this trade can lose." if sig["side"] == "LONG"
-                                            else "The bot doesn't short stock, so a put expresses the breakdown with a capped loss."],
-                                 plan=plan)
-                        return
-                    self.log("error", f"Option buy {o['code']} failed: {r.get('error')}", symbol=sym)
-            elif sig["side"] == "SHORT":
-                self.skip(sym, "breakdown, but no affordable liquid put",
-                          [f"Option budget {_m(budget)}; no put within 5% of the price fits it with a tight spread."])
-            if sig["side"] == "SHORT":
+        if p.use_options and (sig["side"] == "SHORT" or sig["conviction"]):
+            res = self._try_option(b, bk, sym, sig["side"], sig["entry"], sig["target"], sig["stop"], playbook,
+                                   p.option_min_dte, p.option_max_dte, why, sig.get("rvol"), True)
+            if res == "opened":
                 return
-        qty = size_stock(bk["equity"], sig["entry"], sig["stop"], p.risk_per_trade_pct, p.max_position_pct, bk["cash"])
+            self.skip(sym, f"option not taken: {res}", why[:2])
+            if sig["side"] == "SHORT":
+                return  # no stock shorting
+        w = learning.weight(self, f"{playbook}:stock")
+        if w <= 0:
+            self.skip(sym, f"{playbook} on shares is paused by the learning rules", ["Recent trades in this strategy lost money; it resumes after the pause."])
+            return
+        qty = size_stock(bk["equity"], sig["entry"], sig["stop"], p.risk_per_trade_pct * w, p.max_position_pct, bk["cash"])
         if qty <= 0:
             self.skip(sym, "position size rounds to 0 shares",
-                      [f"Risk budget {_m(bk['equity'] * p.risk_per_trade_pct / 100)} vs {sig['entry'] - sig['stop']:.2f}/share risk,"
+                      [f"Risk budget {_m(bk['equity'] * p.risk_per_trade_pct * w / 100)} vs {sig['entry'] - sig['stop']:.2f}/share risk,"
                        f" capped at {p.max_position_pct:g}% of equity ({_m(bk['equity'] * p.max_position_pct / 100)})."])
             return
         risk_ps = sig["entry"] - sig["stop"]
@@ -463,9 +618,11 @@ class LiveBot:
                     "position_usd": round(qty * sig["entry"], 2), "exit": "stop, target, or 15:50 flat", "intent": intent}
             self.state["managed"][sym] = {"playbook": playbook, "kind": "stock", "underlying": sym, "side": "LONG", "entry": sig["entry"],
                                           "stop": sig["stop"], "target": sig["target"], "risk": risk_ps, "risk_usd": qty * risk_ps,
-                                          "opened": _now(), "ts": time.time(), "intent": intent, "plan": plan, "why": why}
+                                          "opened": _now(), "ts": time.time(), "intent": intent, "plan": plan, "why": why, "rvol": sig.get("rvol"),
+                                          "size_weight": w}
             self.log("buy", f"BUY {qty} {sym} @ {sig['entry']:.2f} · {playbook} · risk {_m(qty * risk_ps)} to make {_m(qty * risk_ps * p.target_r)}",
-                     symbol=sym, why=why + [f"Stop {sig['stop']:.2f} ({sig.get('stop_basis')}): below it the breakout has failed."], plan=plan)
+                     symbol=sym, why=why + [f"Stop {sig['stop']:.2f} ({sig.get('stop_basis')}): below it the breakout has failed."]
+                     + ([f"Size x{w:g} from this strategy's recent results."] if w != 1 else []), plan=plan)
         else:
             self.log("error", f"Buy {sym} failed: {r.get('error')}", symbol=sym)
 
@@ -501,20 +658,31 @@ class LiveBot:
             if not (atr and math.isfinite(atr)):
                 continue
             entry, stop = q["price"], q["price"] - 2 * atr
-            qty = size_stock(bk["equity"], entry, stop, p.swing_risk_pct, p.max_position_pct, bk["cash"])
+            setup = str(r.get("setup_bucket", "") or "").replace("_", " ").title()
+            base_why = [f"Swing scan score {r['total_score']:.0f}/100{f' ({setup})' if setup else ''}, above the {p.swing_min_score:.0f} bar.",
+                        f"Up {q['change_pct']:+.2f}% today: the trend is confirming, not fading.",
+                        f"Daily ATR {atr:.2f}: invalidation 2 ATR below ({stop:.2f}), target 4 ATR above ({entry + 4 * atr:.2f})."]
+            if p.use_options and p.swing_options:
+                res = self._try_option(b, bk, sym, "LONG", entry, entry + 4 * atr, stop, "SWING", p.swing_opt_min_dte, p.swing_opt_max_dte,
+                                       base_why + ["Held overnight, so it doesn't use a day trade (PDT)."], None, False)
+                if res == "opened":
+                    bk = self.books({x.symbol: x for x in b.positions()})
+                    continue
+                self.skip(sym, f"swing option not taken: {res}", ["Falling back to shares."])
+            w = learning.weight(self, "SWING:stock")
+            if w <= 0:
+                continue
+            qty = size_stock(bk["equity"], entry, stop, p.swing_risk_pct * w, p.max_position_pct, bk["cash"])
             if qty <= 0:
                 self.skip(sym, "swing size rounds to 0 shares", [f"Price {entry:.2f} too high for a {p.max_position_pct:g}% position of {_m(bk['equity'])}."])
                 continue
-            setup = str(r.get("setup_bucket", "") or "").replace("_", " ").title()
             intent = f"Hold up to {p.swing_max_days} sessions for 2x the stop distance ({entry + 4 * atr:.2f}); stop moves to breakeven after +1R."
             res = b.buy(sym, qty, entry, reason=f"SWING score {r['total_score']:.0f}")
             if res.get("ok"):
                 plan = {"shares": qty, "entry": round(entry, 2), "stop": round(stop, 2), "stop_basis": "2x daily ATR", "target": round(entry + 4 * atr, 2),
                         "risk_usd": round(qty * 2 * atr, 2), "reward_usd": round(qty * 4 * atr, 2), "position_usd": round(qty * entry, 2),
                         "exit": f"stop, target, or {p.swing_max_days} sessions", "intent": intent}
-                why = [f"Swing scan score {r['total_score']:.0f}/100{f' ({setup})' if setup else ''}, above the {p.swing_min_score:.0f} bar.",
-                       f"Up {q['change_pct']:+.2f}% today: the trend is confirming, not fading.",
-                       f"Daily ATR {atr:.2f}: stop 2 ATR below, target 4 ATR above (2:1 reward/risk)."]
+                why = base_why
                 self.state["managed"][sym] = {"playbook": "SWING", "kind": "stock", "underlying": sym, "side": "LONG", "entry": entry,
                                               "stop": stop, "target": entry + 4 * atr, "risk": 2 * atr, "risk_usd": qty * 2 * atr,
                                               "opened": _now(), "ts": time.time(), "intent": intent, "plan": plan, "why": why}
@@ -561,8 +729,24 @@ class LiveBot:
             acct_d = {"cash": round(acct.cash, 2), "equity": round(acct.equity, 2), "buying_power": round(acct.buying_power, 2)}
         except Exception as e:
             acct_d, pos, pmap = {"error": str(e)}, [], {}
+        legs_of = {}
+        for k, m in self.state["managed"].items():
+            if m.get("kind") == "spread":
+                for leg in m["legs"].values():
+                    legs_of[leg] = m
         for x in pos:
-            m = self.state["managed"].get(x["symbol"])
+            sm = legs_of.get(x["symbol"])
+            if sm:
+                x["spread"] = sm["label"]
+        for k, m in self.state["managed"].items():
+            if m.get("kind") == "spread":
+                pos.append({"symbol": m["label"], "qty": m["qty"], "avg_cost": m["debit"], "price": m.get("mark", m["debit"]), "kind": "spread",
+                            "underlying": m["underlying"], "multiplier": 100, "market_value": round(m.get("mark", m["debit"]) * 100 * m["qty"], 2),
+                            "unrealized": m.get("unrealized", 0.0), "unrealized_pct": round((m.get("mark", m["debit"]) / m["debit"] - 1) * 100, 2) if m["debit"] else 0,
+                            "is_combo": True, "legs": m["legs"]})
+        pos = [x for x in pos if not x.get("spread")]
+        for x in pos:
+            m = self.state["managed"].get(x["symbol"]) or next((mm for mm in self.state["managed"].values() if mm.get("label") == x["symbol"]), None)
             x["playbook"] = m["playbook"] if m else "manual"
             x["stop"] = m.get("stop") if m else None
             x["target"] = m.get("target") if m else None
@@ -580,10 +764,16 @@ class LiveBot:
                 "params": self.state["params"], "history": hist[-120:], "journal": self.state["journal"][-60:][::-1],
                 "log": self.state["log"][-120:][::-1], "tuning": self.state["tuning"][-20:][::-1],
                 "pdt": {"applies": bool(p.pdt_guard and bk["equity"] < PDT_THRESHOLD), "used": self.day_trades_last5(), "limit": 3},
+                "learning": learning.summary(self), "open_options": self.open_options(),
                 "summary": {"days": len(last20), "avg_pl": round(sum(h["pl"] for h in last20) / len(last20), 2) if last20 else 0,
                             "hit_rate": round(sum(1 for h in last20 if h["hit_target"]) / len(last20) * 100, 1) if last20 else 0,
                             "worst": min((h["pl"] for h in last20), default=0), "best": max((h["pl"] for h in last20), default=0)},
                 "study": self.state.get("study_report")}
+
+
+def _event(sym: str) -> dict:
+    from app.shared.events import get_event_info
+    return get_event_info(sym)
 
 
 def _try(fn, *a, **k):

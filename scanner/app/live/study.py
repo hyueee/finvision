@@ -69,6 +69,14 @@ def better(cand: dict, cur: dict, p: Params, equity: float) -> bool:
             and ct["worst_day"] >= -equity * p.daily_loss_limit_pct / 100)
 
 
+def _learning(bot):
+    try:
+        from app.live.learning import summary
+        return summary(bot)
+    except Exception:
+        return []
+
+
 def ai_review(bot, cur_eval: dict, equity: float = 5000.0) -> dict | None:
     """Ask the configured AI for a short review and, optionally, parameter suggestions (JSON)."""
     try:
@@ -82,7 +90,8 @@ def ai_review(bot, cur_eval: dict, equity: float = 5000.0) -> dict | None:
             "Be a sceptical risk manager; under $25k the pattern-day-trader rule allows 3 day trades per 5 sessions.\n"
             f"Daily target: ${bot.params.daily_target_usd:.0f}. Current parameters: {json.dumps(bot.state['params'])}\n"
             f"Allowed parameter ranges: {json.dumps(BOUNDS)}\n"
-            f"Last sessions (P/L): {json.dumps(hist)}\nRecent closed trades: {json.dumps(journal)}\n"
+            f"Last sessions (P/L): {json.dumps(hist)}\nRecent closed trades: {json.dumps(journal, default=str)[:6000]}\n"
+            f"Per-strategy results (R multiples, size weights): {json.dumps(_learning(bot))}\n"
             f"Replay of current ORB rules, last ~55 sessions, train/test: {json.dumps({k: {x: v for x, v in cur_eval[k].items() if x != 'daily'} for k in cur_eval})}\n"
             "Reply as JSON: {\"verdict\": one sentence, \"observations\": [<=4 short bullets], "
             "\"suggest\": {param: value, ...} (only params from the allowed ranges, at most 3, or {} if no change is justified)}"

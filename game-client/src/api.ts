@@ -43,6 +43,8 @@ export type Desk = {
   params: Record<string, any>; history: DayRec[]; journal: any[]; log: LogEntry[]; tuning: any[];
   books: { capital: number; realized: number; unrealized: number; equity: number; invested: number; cash: number; since?: string };
   pdt: { applies: boolean; used: number; limit: number };
+  learning: { strategy: string; trades: number; expectancy_r: number; win_rate: number; size: number; note: string; paused_until?: string }[];
+  open_options: number;
   summary: { days: number; avg_pl: number; hit_rate: number; worst: number; best: number }; study: any;
 };
 export type Mood = "happy" | "neutral" | "worried" | "excited";

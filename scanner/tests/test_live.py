@@ -86,7 +86,7 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(q, 1000)  # min(3500/2=1750, 10% cap = 1000)
         self.assertEqual(S.size_stock(1_000_000, 100, 100, 0.35, 10, 1e6), 0)
         self.assertEqual(S.size_option(1_000_000, 5.0, S.Params(risk_per_trade_pct=0.35, option_risk_pct=0.25), 1e6), 5)  # $2,500 / $500
-        self.assertEqual(S.size_option(5_000, 0.8, S.Params(), 5_000), 1)  # $100 budget buys one $80 contract
+        self.assertEqual(S.size_option(5_000, 0.8, S.Params(), 5_000), 3)  # 5% = $250 budget buys three $80 contracts
 
     def test_small_budget_steps_toward_cheaper_strikes(self):
         chain = [{"type": "C", "strike": k, "bid": m - 0.05, "ask": m + 0.05, "mid": m, "oi": 500, "dte": 30, "code": f"X{k}"}

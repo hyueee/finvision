@@ -135,6 +135,28 @@ def yf_option_chain(sym: str, min_dte: int = 21, max_dte: int = 60) -> list[dict
     return rows
 
 
+def yf_option_quotes(codes: list[str]) -> dict[str, dict]:
+    """Bid/ask/mid for OCC option codes, one Yahoo chain request per underlying+expiry."""
+    import yfinance as yf
+    groups: dict[tuple, list[str]] = {}
+    for c in codes:
+        o = parse_occ(c)
+        if o:
+            groups.setdefault((o["underlying"], o["expiry"]), []).append(c)
+    out = {}
+    for (und, exp), cs in groups.items():
+        try:
+            ch = yf.Ticker(und).option_chain(exp)
+        except Exception:
+            continue
+        for df in (ch.calls, ch.puts):
+            for _, r in df[df["contractSymbol"].isin(cs)].iterrows():
+                bid, ask = float(r.get("bid") or 0), float(r.get("ask") or 0)
+                mid = (bid + ask) / 2 if bid and ask else float(r.get("lastPrice") or 0)
+                out[r["contractSymbol"]] = {"bid": bid, "ask": ask, "mid": mid}
+    return out
+
+
 # ── base ─────────────────────────────────────────────────────────────────────
 
 class Broker:
@@ -148,6 +170,9 @@ class Broker:
     def quotes(self, symbols: list[str]) -> dict[str, dict]: return yf_quotes(symbols)
     def bars(self, sym: str, tf: str = "5m") -> pd.DataFrame: return yf_bars(sym, tf)
     def option_chain(self, sym: str, min_dte: int = 21, max_dte: int = 60) -> list[dict]: return yf_option_chain(sym, min_dte, max_dte)
+
+    def option_quotes(self, codes: list[str]) -> dict[str, dict]:
+        return yf_option_quotes(codes)
 
     def buy(self, symbol: str, qty: float, price_hint: float, kind: str = "stock", underlying: str = "", reason: str = "") -> dict:
         raise NotImplementedError
@@ -190,9 +215,10 @@ class LocalBroker(Broker):
         stocks = [p["underlying"] if p["kind"] == "stock" else None for p in positions.values()]
         q = yf_quotes([s for s in stocks if s])
         px = {s: v["price"] for s, v in q.items()}
+        oq = yf_option_quotes([c for c, p in positions.items() if p["kind"] == "option"])
         for code, p in positions.items():
             if p["kind"] == "option":
-                px[code] = _option_mark(p) or p.get("last", p["avg_cost"])
+                px[code] = (oq.get(code) or {}).get("mid") or p.get("last", p["avg_cost"])
         return px
 
     def positions(self) -> list[Position]:
@@ -216,33 +242,31 @@ class LocalBroker(Broker):
         return list(reversed(self.state["orders"][-n:]))
 
     def _fill(self, side: str, symbol: str, qty: float, price: float, kind: str, underlying: str, reason: str) -> dict:
+        """Signed positions: options may be sold to open (the short leg of a spread). Stocks are long-only."""
         mult = 100 if kind == "option" else 1
-        slip = price * self.SLIPPAGE_BPS / 1e4
+        slip = 0.0 if kind == "option" else price * self.SLIPPAGE_BPS / 1e4  # option prices arrive already set at mid ± 25% spread
         fill = price + slip if side == "BUY" else price - slip
         fee = self.OPT_COMMISSION * qty if kind == "option" else 0.0
+        signed = qty if side == "BUY" else -qty
         with self.lock:
             pos = self.state["positions"]
-            if side == "BUY":
-                cost = fill * qty * mult + fee
-                if cost > self.state["cash"]:
-                    return {"ok": False, "error": "insufficient paper cash"}
-                self.state["cash"] -= cost
-                p = pos.get(symbol)
-                if p:
-                    tot = p["qty"] + qty
-                    p["avg_cost"] = (p["avg_cost"] * p["qty"] + fill * qty) / tot
-                    p["qty"] = tot
-                else:
-                    pos[symbol] = {"code": symbol, "qty": qty, "avg_cost": fill, "kind": kind, "underlying": underlying or symbol,
-                                   "multiplier": mult, "opened": datetime.now().isoformat(timespec="seconds"), "last": fill}
+            p = pos.get(symbol)
+            have = p["qty"] if p else 0.0
+            if side == "SELL" and kind != "option" and have < qty - 1e-9:
+                return {"ok": False, "error": "no such position"}
+            if side == "BUY" and signed * fill * mult + fee > self.state["cash"] and have >= 0:
+                return {"ok": False, "error": "insufficient paper cash"}
+            self.state["cash"] -= signed * fill * mult + fee
+            new = have + signed
+            if abs(new) <= 1e-9:
+                pos.pop(symbol, None)
+            elif p is None or (have > 0) != (new > 0) or have == 0:
+                pos[symbol] = {"code": symbol, "qty": new, "avg_cost": fill, "kind": kind, "underlying": underlying or (p or {}).get("underlying") or symbol,
+                               "multiplier": mult, "opened": datetime.now().isoformat(timespec="seconds"), "last": fill}
             else:
-                p = pos.get(symbol)
-                if not p or p["qty"] < qty - 1e-9:
-                    return {"ok": False, "error": "no such position"}
-                self.state["cash"] += fill * qty * mult - fee
-                p["qty"] -= qty
-                if p["qty"] <= 1e-9:
-                    del pos[symbol]
+                if abs(new) > abs(have):  # adding in the same direction: average the cost
+                    p["avg_cost"] = (p["avg_cost"] * abs(have) + fill * qty) / abs(new)
+                p["qty"] = new
             order = {"id": f"L{int(time.time() * 1000)}", "time": datetime.now().isoformat(timespec="seconds"), "side": side,
                      "symbol": symbol, "qty": qty, "price": round(fill, 4), "kind": kind, "status": "FILLED", "reason": reason}
             self.state["orders"].append(order)
@@ -253,9 +277,9 @@ class LocalBroker(Broker):
     def buy(self, symbol, qty, price_hint, kind="stock", underlying="", reason=""):
         return self._fill("BUY", symbol, qty, price_hint, kind, underlying, reason)
 
-    def sell(self, symbol, qty, price_hint, kind="stock", reason=""):
+    def sell(self, symbol, qty, price_hint, kind="stock", reason="", underlying=""):
         p = self.state["positions"].get(symbol, {})
-        return self._fill("SELL", symbol, qty, price_hint, p.get("kind", kind), p.get("underlying", symbol), reason)
+        return self._fill("SELL", symbol, qty, price_hint, p.get("kind", kind), p.get("underlying", underlying or symbol), reason)
 
 
 def parse_occ(code: str) -> dict | None:
@@ -444,7 +468,28 @@ class MoomooBroker(Broker):
         return self._place("SELL", symbol, qty, price_hint, kind, reason)
 
     def option_chain(self, sym, min_dte=21, max_dte=60):
-        return yf_option_chain(sym, min_dte, max_dte)  # Yahoo chain codes map 1:1 to OCC codes Moomoo accepts
+        """Yahoo chain, with delta / implied vol overwritten by Moomoo's own Greeks for near-the-money contracts."""
+        chain = yf_option_chain(sym, min_dte, max_dte)
+        if not chain or not self.quotes_ok:
+            return chain
+        try:
+            spot = self.quotes([sym])[sym]["price"]
+            near = [o for o in chain if abs(o["strike"] / spot - 1) <= 0.10][:60]
+            df = self._check(*self.quote_ctx.get_market_snapshot([_mm_code(o["code"]) for o in near]))
+            g = {_mm_sym(str(r["code"])): r for _, r in df.iterrows()}
+            for o in near:
+                r = g.get(o["code"])
+                if r is None:
+                    continue
+                d = r.get("option_delta")
+                iv = r.get("option_implied_volatility")
+                if d is not None and d == d:
+                    o["delta"], o["greeks_source"] = float(d), "moomoo"
+                if iv is not None and iv == iv and float(iv) > 0:
+                    o["iv"] = float(iv) / 100 if float(iv) > 3 else float(iv)
+        except Exception:
+            pass
+        return chain
 
     def describe(self):
         return {**super().describe(), "stock_account": self.stock_acc, "option_account": self.option_acc,
