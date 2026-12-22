@@ -182,7 +182,11 @@ class LiveBot:
                 self.last_error = f"{type(e).__name__}: {e}"
                 self.log("error", self.last_error, trace=traceback.format_exc()[-800:])
             self.save()
-            self.stop_evt.wait(TICK_OPEN if clock.is_open() else TICK_CLOSED)
+            # Wait in short slices against the wall clock: on Windows a long wait does not
+            # count time the laptop spent asleep, which stalled the bot after a nap.
+            deadline = time.time() + (TICK_OPEN if clock.is_open() else TICK_CLOSED)
+            while not self.stop_evt.is_set() and time.time() < deadline:
+                self.stop_evt.wait(min(5.0, max(0.0, deadline - time.time())))
 
     def tick(self):
         self.last_tick = _now()
