@@ -227,3 +227,5 @@ svg.chart text, svg.radar text { fill: var(--dim); font-family: var(--f-mono); f
   .versus { grid-template-columns: 1fr; }
   .pos-row { grid-template-columns: 1fr 1fr; }
 }
+
+.logday{position:sticky;top:0;z-index:1;background:var(--bg-1);color:#8b98a5;font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;padding:6px 2px 4px;border-bottom:1px solid var(--line);margin-top:6px}

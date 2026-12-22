@@ -42,13 +42,25 @@ function PlanGrid({ plan }: { plan: Record<string, any> }) {
   );
 }
 
+/** Newest first by full timestamp, with a date divider whenever the day changes. */
+function orderedLog(log: LogEntry[]) {
+  const rows = log.map((l, i) => ({ l, i })).sort((a, b) => (a.l.time < b.l.time ? 1 : a.l.time > b.l.time ? -1 : a.i - b.i));
+  let prev = "";
+  return rows.map(({ l, i }) => {
+    const d = l.time.slice(0, 10);
+    const day = d !== prev ? new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" }) : "";
+    prev = d;
+    return { l, day, i };
+  });
+}
+
 function LogLine({ l, onSymbol }: { l: LogEntry; onSymbol: (s: string) => void }) {
   const [open, setOpen] = useS(l.kind === "buy" || l.kind === "sell");
   const more = !!(l.why?.length || l.plan);
   return (
     <div className="logline">
       <div className="head" onClick={() => { if (more) setOpen(!open); if (l.symbol) onSymbol(l.symbol); }}>
-        <span className="mono faint">{l.time.slice(11, 16)}</span><span className={`lk ${l.kind}`}>{l.kind.toUpperCase()}</span>
+        <span className="mono faint">{l.time.slice(11, 19)}</span><span className={`lk ${l.kind}`}>{l.kind.toUpperCase()}</span>
         <span style={{ flex: 1 }}>{l.text}</span>{more && <span className="faint">{open ? "▾" : "▸"}</span>}
       </div>
       {open && more && (
@@ -175,7 +187,11 @@ export function Desk({ go }: { go: Go }) {
         </Panel>
         <Panel title="Decision log" right={<label className="muted" style={{ cursor: "pointer" }}><input type="checkbox" checked={showSkips} onChange={(e) => setShowSkips(e.target.checked)} /> show skipped signals</label>}>
           <div style={{ maxHeight: 460, overflowY: "auto" }}>
-            {d.log.length ? d.log.filter((l) => showSkips || l.kind !== "skip").map((l, i) => <LogLine key={`${l.time}${i}`} l={l} onSymbol={setFocus} />)
+            {d.log.length ? orderedLog(d.log.filter((l) => showSkips || l.kind !== "skip")).map(({ l, day, i }) => (
+              <Fragment key={`${l.time}${i}`}>
+                {day && <div className="logday mono">{day} · New York time</div>}
+                <LogLine l={l} onSymbol={setFocus} />
+              </Fragment>))
               : <div className="muted">Nothing yet. Every buy, sell, skip and rule change is explained here.</div>}
           </div>
         </Panel>
