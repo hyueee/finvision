@@ -48,8 +48,8 @@ export function HQ({ st, go }: { st: State | null; go: Go }) {
                   <div><div className="label">Bot equity</div><div className="big-num">{fmtMoney(eq)}</div>
                     <div className="muted">{desk.positions.filter((x) => x.playbook !== "manual").length} open · {desk.day.trades ?? 0} closed today</div></div>
                 </div>
-                {desk.log.filter((l) => l.kind !== "skip").slice(0, 4).map((l, i) => (
-                  <div key={i} className="logline"><div className="head"><span className="mono faint">{l.time.slice(11, 16)}</span><span className={`lk ${l.kind}`}>{l.kind.toUpperCase()}</span><span>{l.text}</span></div></div>
+                {[...desk.log].filter((l) => l.kind !== "skip").sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0)).slice(0, 4).map((l, i, arr) => (
+                  <div key={i} className="logline"><div className="head"><span className="mono faint">{l.time.slice(0, 10) === arr[0].time.slice(0, 10) ? l.time.slice(11, 16) : `${l.time.slice(5, 10)} ${l.time.slice(11, 16)}`}</span><span className={`lk ${l.kind}`}>{l.kind.toUpperCase()}</span><span>{l.text}</span></div></div>
                 ))}
               </>
             ) : <div className="muted">Connecting to the bot…</div>}
